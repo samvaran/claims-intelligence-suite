@@ -547,8 +547,11 @@
             >LinkedIn</a
           >
         </p>
-        <p style="font-size: 1.05rem; margin-top: 1rem; color: var(--text);">
-          <strong>420K claim pairs. 200ms queries. Days of manual analysis → seconds.</strong>
+        <p style="font-size: 1.05rem; margin-top: 1rem; color: var(--text)">
+          <strong
+            >420K claim pairs. 200ms queries. Days of manual analysis →
+            seconds.</strong
+          >
         </p>
       </header>
 
@@ -571,7 +574,7 @@
         </div>
         <div class="stat">
           <span class="stat-value">~200ms</span>
-          <span class="stat-label">Inference</span>
+          <span class="stat-label">Queries</span>
         </div>
       </div>
 
@@ -608,15 +611,19 @@
         </p>
 
         <h3>What is Association Rule Mining?</h3>
-        <p style="font-style: italic; color: var(--text-muted);">
+        <p style="font-style: italic; color: var(--text-muted)">
           <a href="#solution">TL;DR — skip to the solution →</a>
         </p>
         <p>
-          <a href="https://en.wikipedia.org/wiki/Association_rule_learning" target="_blank">Association Rule Mining (ARM)</a> is an unsupervised machine learning
-          technique for discovering interesting relationships in large datasets.
-          Originally developed for market basket analysis ("customers who buy X
-          also buy Y"), it's applicable to any domain where you want to find
-          predictive patterns.
+          <a
+            href="https://en.wikipedia.org/wiki/Association_rule_learning"
+            target="_blank"
+            >Association Rule Mining (ARM)</a
+          >
+          is a rule-based machine learning technique for discovering interesting
+          relationships in large datasets. Originally developed for market
+          basket analysis ("customers who buy X also buy Y"), it's applicable to
+          any domain where you want to find predictive patterns.
         </p>
         <p>
           ARM produces rules of the form <code>A → B</code> with three key
@@ -681,16 +688,16 @@
           (diagnosis codes, procedure codes, payer IDs) creates thousands of
           sparse columns. Worse, several fields aren't sparsely populated at
           all, so Apriori's pruning couldn't aggressively shrink the search
-          space. The algorithm that works on "bread, milk, eggs" doesn't
-          scale to "180 fields × dozens of values each."
+          space. The algorithm that works on "bread, milk, eggs" doesn't scale
+          to "180 fields × dozens of values each."
         </p>
         <p>
-          The insight: rather than forcing the data into transaction format
-          and running general-purpose ARM, I could flip the problem. Start from
-          the output (which fields changed?), then query backward to find
-          correlated inputs. This "output-first" approach meant I could use
-          simple SQL aggregations on columnar data—no candidate generation, no
-          exponential blowup, just fast <code>GROUP BY</code> queries.
+          The insight: rather than forcing the data into transaction format and
+          running general-purpose ARM, I could flip the problem. Start from the
+          output (which fields changed?), then query backward to find correlated
+          inputs. This "output-first" approach meant I could use simple SQL
+          aggregations on columnar data—no candidate generation, no exponential
+          blowup, just fast <code>GROUP BY</code> queries.
         </p>
       </div>
 
@@ -774,25 +781,70 @@
         <p>
           The two-stage approach was working well. But as the feature
           engineering matured—flattening nested structures, identifying which
-          fields actually carried signal—I realized the improvements opened up
-          a better path: direct ARM on the cleaned data. ARM is the gold
-          standard for rule extraction when tractable, and with 80% fewer
-          dimensions, it now was.
+          fields actually carried signal—I realized the improvements opened up a
+          better path: direct ARM on the cleaned data. ARM is the gold standard
+          for rule extraction when tractable, and with 80% fewer dimensions, it
+          now was.
         </p>
 
-        <div style="display: flex; gap: 1rem; margin-top: 1.5rem;">
-          <a href="medical-claims-shap.html" target="_blank" style="flex: 1; text-decoration: none;">
-            <div style="background: var(--background-alt); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; transition: border-color 0.2s;">
-              <div style="font-size: 1.5rem; margin-bottom: 0.5rem;">🎯</div>
-              <div style="font-weight: 600; color: var(--text); margin-bottom: 0.25rem;">Approval Probability Model</div>
-              <div style="font-size: 0.85rem; color: var(--text-muted);">XGBoost classifier with SHAP explanations for claim denial prediction</div>
+        <div style="display: flex; gap: 1rem; margin-top: 1.5rem">
+          <a
+            href="medical-claims-shap.html"
+            target="_blank"
+            style="flex: 1; text-decoration: none"
+          >
+            <div
+              style="
+                background: var(--background-alt);
+                border: 1px solid var(--border);
+                border-radius: 8px;
+                padding: 1rem;
+                transition: border-color 0.2s;
+              "
+            >
+              <div style="font-size: 1.5rem; margin-bottom: 0.5rem">🎯</div>
+              <div
+                style="
+                  font-weight: 600;
+                  color: var(--text);
+                  margin-bottom: 0.25rem;
+                "
+              >
+                Approval Probability Model
+              </div>
+              <div style="font-size: 0.85rem; color: var(--text-muted)">
+                XGBoost classifier with SHAP explanations for claim denial
+                prediction
+              </div>
             </div>
           </a>
-          <a href="field-change-predictor.html" target="_blank" style="flex: 1; text-decoration: none;">
-            <div style="background: var(--background-alt); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; transition: border-color 0.2s;">
-              <div style="font-size: 1.5rem; margin-bottom: 0.5rem;">🔮</div>
-              <div style="font-weight: 600; color: var(--text); margin-bottom: 0.25rem;">Field Change Predictor</div>
-              <div style="font-size: 0.85rem; color: var(--text-muted);">Two-stage SHAP approach to identify which fields will change</div>
+          <a
+            href="field-change-predictor.html"
+            target="_blank"
+            style="flex: 1; text-decoration: none"
+          >
+            <div
+              style="
+                background: var(--background-alt);
+                border: 1px solid var(--border);
+                border-radius: 8px;
+                padding: 1rem;
+                transition: border-color 0.2s;
+              "
+            >
+              <div style="font-size: 1.5rem; margin-bottom: 0.5rem">🔮</div>
+              <div
+                style="
+                  font-weight: 600;
+                  color: var(--text);
+                  margin-bottom: 0.25rem;
+                "
+              >
+                Field Change Predictor
+              </div>
+              <div style="font-size: 0.85rem; color: var(--text-muted)">
+                Two-stage SHAP approach to identify which fields will change
+              </div>
             </div>
           </a>
         </div>
@@ -897,8 +949,8 @@
             itemset generation needed
           </li>
           <li>
-            <strong>Statistical validation:</strong> Lift thresholds for
-            practical relevance
+            <strong>Statistical validation:</strong> Rules filtered to
+            confidence &gt;90%, lift &gt;3x to ensure practical relevance
           </li>
         </ul>
 
@@ -1022,7 +1074,7 @@ ORDER BY lift DESC;</code></pre>
           <div class="technique">
             <div class="technique-name">Association Rule Mining</div>
             <div class="technique-desc">
-              Unsupervised pattern discovery with support, confidence, and lift
+              Automated pattern discovery with support, confidence, and lift
             </div>
           </div>
           <div class="technique">
@@ -1148,11 +1200,11 @@ ORDER BY lift DESC;</code></pre>
             <strong>Approval probability model:</strong> XGBoost on the
             flattened claim data to predict P(approval). I explored decision
             trees + SHAP early in the project but pivoted to ARM when I realized
-            the feature engineering wasn't mature enough. Now that we have clean,
-            flattened data with validated features, supervised models become
-            viable—SHAP explanations would show exactly what needs to change,
-            and we could simulate modifications to show "if you change X,
-            approval odds increase by Y%."
+            the feature engineering wasn't mature enough. Now that we have
+            clean, flattened data with validated features, supervised models
+            become viable—SHAP explanations would show exactly what needs to
+            change, and we could simulate modifications to show "if you change
+            X, approval odds increase by Y%."
           </li>
           <li>
             <strong>Expected return model:</strong> We have approval/denial, but

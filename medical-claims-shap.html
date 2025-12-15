@@ -1018,5 +1018,24 @@ THEN → ${selectedRule.prediction === 1 ? 'DENY' : 'APPROVE'}
 
     render(html`<${App} />`, document.getElementById('app'));
   </script>
+  <script>
+    // Report height to parent for iframe auto-sizing
+    function reportHeight() {
+      const height = Math.max(
+        document.body.scrollHeight,
+        document.body.offsetHeight,
+        document.documentElement.scrollHeight,
+        document.documentElement.offsetHeight
+      );
+      if (window.parent !== window) {
+        window.parent.postMessage({ type: 'iframeResize', height: height }, '*');
+      }
+    }
+    setTimeout(reportHeight, 100);
+    setTimeout(reportHeight, 500);
+    setTimeout(reportHeight, 1000);
+    window.addEventListener('resize', reportHeight);
+    new MutationObserver(reportHeight).observe(document.body, { childList: true, subtree: true });
+  </script>
 </body>
 </html>

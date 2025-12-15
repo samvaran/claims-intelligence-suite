@@ -676,15 +676,16 @@
         <h3>Why Standard ARM Libraries Failed</h3>
         <p>
           I started with the obvious approach: standard ARM libraries like
-          <code>mlxtend</code> (FP-Growth, Apriori). They failed immediately.
-          The problem wasn't just scale—it was structure. These libraries expect
-          transaction data (basket of items per row), but claims have a
-          different shape: each claim has hundreds of fields, most sparsely
-          populated, with the "outcome" being which fields changed during
-          correction.
+          <code>mlxtend</code> (FP-Growth, Apriori). They failed immediately—
+          dimensionality explosion. Multi-hot encoding high-cardinality fields
+          (diagnosis codes, procedure codes, payer IDs) creates thousands of
+          sparse columns. Worse, several fields aren't sparsely populated at
+          all, so Apriori's pruning couldn't aggressively shrink the search
+          space. The algorithm that works on "bread, milk, eggs" doesn't
+          scale to "180 fields × dozens of values each."
         </p>
         <p>
-          The insight: rather than forcing the data into a transaction format
+          The insight: rather than forcing the data into transaction format
           and running general-purpose ARM, I could flip the problem. Start from
           the output (which fields changed?), then query backward to find
           correlated inputs. This "output-first" approach meant I could use
@@ -761,9 +762,46 @@
       </div>
 
       <div class="content-block">
+        <h3>Supervised Learning Exploration</h3>
+        <p>
+          The <strong>approval probability model</strong>—an XGBoost classifier
+          predicting claim outcomes—was showing promise, but the 900-field
+          representation made extracting clean patterns challenging. I pivoted
+          to a <strong>two-stage approach</strong>: use XGBoost + SHAP to first
+          predict which fields would change on resubmission, then mine patterns
+          only in that focused subset.
+        </p>
+        <p>
+          The two-stage approach was working well. But as the feature
+          engineering matured—flattening nested structures, identifying which
+          fields actually carried signal—I realized the improvements opened up
+          a better path: direct ARM on the cleaned data. ARM is the gold
+          standard for rule extraction when tractable, and with 80% fewer
+          dimensions, it now was.
+        </p>
+
+        <div style="display: flex; gap: 1rem; margin-top: 1.5rem;">
+          <a href="medical-claims-shap.html" target="_blank" style="flex: 1; text-decoration: none;">
+            <div style="background: var(--background-alt); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; transition: border-color 0.2s;">
+              <div style="font-size: 1.5rem; margin-bottom: 0.5rem;">🎯</div>
+              <div style="font-weight: 600; color: var(--text); margin-bottom: 0.25rem;">Approval Probability Model</div>
+              <div style="font-size: 0.85rem; color: var(--text-muted);">XGBoost classifier with SHAP explanations for claim denial prediction</div>
+            </div>
+          </a>
+          <a href="field-change-predictor.html" target="_blank" style="flex: 1; text-decoration: none;">
+            <div style="background: var(--background-alt); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; transition: border-color 0.2s;">
+              <div style="font-size: 1.5rem; margin-bottom: 0.5rem;">🔮</div>
+              <div style="font-weight: 600; color: var(--text); margin-bottom: 0.25rem;">Field Change Predictor</div>
+              <div style="font-size: 0.85rem; color: var(--text-muted);">Two-stage SHAP approach to identify which fields will change</div>
+            </div>
+          </a>
+        </div>
+      </div>
+
+      <div class="content-block">
         <h3>The Insight: Feature Engineering Over Model Complexity</h3>
         <p>
-          The decision tree exploration revealed something critical: the
+          The supervised learning exploration revealed something critical: the
           complexity wasn't inherent to the problem—it was an artifact of the
           raw data representation. Rather than reaching for more sophisticated
           models, I invested in aggressive feature engineering: identifying
@@ -774,8 +812,8 @@
         <p>
           <strong>Try it:</strong> This visualization shows the journey from raw
           complexity to tractable problem. Step through each stage to see how
-          10M claims with 900 fields became 420k focused claim pairs with 180
-          relevant features—a 98% reduction in problem size that made direct ARM
+          900 fields of deeply nested JSON became 180 flattened, validated
+          features—an 80% reduction in dimensionality that made direct ARM
           feasible.
         </p>
       </div>
@@ -840,8 +878,8 @@
         <h3>Key Technical Decisions</h3>
         <ul>
           <li>
-            <strong>Focused on signal:</strong> Only denied→approved pairs
-            contain learning signal (96% data reduction from 10M to 420k)
+            <strong>Focused on signal:</strong> Processed 10M claims to extract
+            420k denied→approved pairs where correction patterns exist
           </li>
           <li>
             <strong>Field population analysis:</strong> Studied which fields are

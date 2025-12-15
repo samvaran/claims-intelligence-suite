@@ -1,0 +1,817 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SQL-Based Association Rule Mining on Flattened Claims</title>
+  <script src="https://unpkg.com/preact@10.19.3/dist/preact.umd.js"></script>
+  <script src="https://unpkg.com/preact@10.19.3/hooks/dist/hooks.umd.js"></script>
+  <script src="https://unpkg.com/htm@3.1.1/dist/htm.umd.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-900">
+  <div id="app"></div>
+  <script>
+    const { h, render } = preact;
+    const { useState, useMemo, useCallback, useEffect } = preactHooks;
+    const html = htm.bind(h);
+
+    // ============================================
+    // SIMULATED FIELD DEFINITIONS
+    // ============================================
+
+    const INPUT_FIELDS = [
+      { name: 'diagnosis_1', avgValues: 85, category: 'clinical' },
+      { name: 'diagnosis_2', avgValues: 72, category: 'clinical' },
+      { name: 'procedure_1', avgValues: 120, category: 'clinical' },
+      { name: 'procedure_2', avgValues: 95, category: 'clinical' },
+      { name: 'place_of_service', avgValues: 12, category: 'service' },
+      { name: 'provider_specialty', avgValues: 45, category: 'provider' },
+      { name: 'provider_state', avgValues: 52, category: 'provider' },
+      { name: 'plan_type', avgValues: 8, category: 'patient' },
+      { name: 'patient_age_band', avgValues: 10, category: 'patient' },
+      { name: 'charge_band', avgValues: 15, category: 'billing' },
+      { name: 'modifier_1', avgValues: 35, category: 'clinical' },
+      { name: 'revenue_code', avgValues: 65, category: 'billing' },
+      { name: 'auth_status', avgValues: 4, category: 'authorization' },
+      { name: 'network_status', avgValues: 3, category: 'provider' },
+      { name: 'claim_frequency', avgValues: 5, category: 'billing' },
+    ];
+
+    const OUTPUT_FIELDS = [
+      { name: 'diagnosis_1', changeRate: 0.28, category: 'clinical' },
+      { name: 'diagnosis_2', changeRate: 0.18, category: 'clinical' },
+      { name: 'procedure_1', changeRate: 0.22, category: 'clinical' },
+      { name: 'modifier_1', changeRate: 0.31, category: 'clinical' },
+      { name: 'place_of_service', changeRate: 0.15, category: 'service' },
+      { name: 'auth_number', changeRate: 0.19, category: 'authorization' },
+      { name: 'provider_npi', changeRate: 0.12, category: 'provider' },
+      { name: 'units', changeRate: 0.14, category: 'billing' },
+      { name: 'revenue_code', changeRate: 0.09, category: 'billing' },
+      { name: 'referring_npi', changeRate: 0.08, category: 'provider' },
+    ];
+
+    const SAMPLE_VALUES = {
+      diagnosis_1: ['E11.9', 'E11.65', 'I10', 'J06.9', 'M54.5', 'F32.9', 'K21.0', 'G43.909', 'N39.0', 'R10.9'],
+      diagnosis_2: ['E78.5', 'I25.10', 'Z23', 'Z87.891', 'F41.1', 'NULL'],
+      procedure_1: ['99213', '99214', '99215', '99283', '99284', '99285', '90834', '97110'],
+      procedure_2: ['36415', '85025', '80053', '93000', '71046', 'NULL'],
+      place_of_service: ['11-Office', '21-Inpatient', '22-Outpatient', '23-ER', '31-SNF'],
+      provider_specialty: ['Family Med', 'Internal Med', 'Cardiology', 'Orthopedics', 'Emergency', 'Psychiatry'],
+      plan_type: ['HMO', 'PPO', 'EPO', 'POS', 'Medicare', 'Medicaid'],
+      charge_band: ['$0-500', '$500-1k', '$1k-2k', '$2k-5k', '$5k+'],
+      modifier_1: ['25', '59', '76', 'GT', 'NULL'],
+      auth_status: ['approved', 'pending', 'denied', 'not_required'],
+      network_status: ['in_network', 'out_of_network', 'unknown'],
+    };
+
+    const CATEGORY_COLORS = {
+      clinical: '#3b82f6',
+      billing: '#f59e0b',
+      service: '#10b981',
+      provider: '#ec4899',
+      patient: '#8b5cf6',
+      authorization: '#ef4444'
+    };
+
+    // ============================================
+    // DATA GENERATION (Simulated 420k claim pairs)
+    // ============================================
+
+    function generateFlattenedData(nClaims = 5000) {
+      const rows = [];
+      
+      // Define realistic association patterns
+      const patterns = [
+        { input: ['diagnosis_1', 'E11.9'], output: 'diagnosis_1', prob: 0.35 },
+        { input: ['diagnosis_1', 'E11.9'], output: 'modifier_1', prob: 0.25 },
+        { input: ['place_of_service', '23-ER'], output: 'place_of_service', prob: 0.40 },
+        { input: ['place_of_service', '23-ER'], output: 'modifier_1', prob: 0.30 },
+        { input: ['auth_status', 'pending'], output: 'auth_number', prob: 0.55 },
+        { input: ['auth_status', 'denied'], output: 'diagnosis_1', prob: 0.45 },
+        { input: ['network_status', 'out_of_network'], output: 'provider_npi', prob: 0.50 },
+        { input: ['charge_band', '$5k+'], output: 'procedure_1', prob: 0.35 },
+        { input: ['charge_band', '$5k+'], output: 'diagnosis_1', prob: 0.30 },
+        { input: ['modifier_1', 'NULL'], output: 'modifier_1', prob: 0.60 },
+        { input: ['procedure_1', '99285'], output: 'place_of_service', prob: 0.25 },
+        { input: ['provider_specialty', 'Emergency'], output: 'modifier_1', prob: 0.35 },
+      ];
+
+      for (let claimId = 0; claimId < nClaims; claimId++) {
+        // Generate random input values for this claim
+        const claimInputs = {};
+        INPUT_FIELDS.forEach(field => {
+          const values = SAMPLE_VALUES[field.name] || [`val_${Math.floor(Math.random() * field.avgValues)}`];
+          claimInputs[field.name] = values[Math.floor(Math.random() * values.length)];
+        });
+
+        // Determine which outputs changed based on patterns + noise
+        const changedOutputs = new Set();
+        
+        patterns.forEach(pattern => {
+          const [inputField, inputValue] = pattern.input;
+          if (claimInputs[inputField] === inputValue) {
+            if (Math.random() < pattern.prob) {
+              changedOutputs.add(pattern.output);
+            }
+          }
+        });
+
+        // Add some random noise
+        OUTPUT_FIELDS.forEach(output => {
+          if (!changedOutputs.has(output.name) && Math.random() < output.changeRate * 0.3) {
+            changedOutputs.add(output.name);
+          }
+        });
+
+        // Create flattened rows
+        INPUT_FIELDS.forEach(inputField => {
+          OUTPUT_FIELDS.forEach(outputField => {
+            rows.push({
+              claim_id: `CLM-${100000 + claimId}`,
+              input_field: inputField.name,
+              input_value: claimInputs[inputField.name],
+              input_category: inputField.category,
+              output_field: outputField.name,
+              output_category: outputField.category,
+              changed: changedOutputs.has(outputField.name) ? 1 : 0
+            });
+          });
+        });
+      }
+
+      return rows;
+    }
+
+    // ============================================
+    // SQL-STYLE QUERIES (simulated on JS arrays)
+    // ============================================
+
+    function runSupportQuery(data, minSupport = 0.01) {
+      // Equivalent to:
+      // SELECT input_field, input_value, output_field, 
+      //        COUNT(*) as support_count,
+      //        SUM(changed) as change_count
+      // FROM flattened_claims
+      // GROUP BY input_field, input_value, output_field
+
+      const grouped = {};
+      const totalClaims = new Set(data.map(r => r.claim_id)).size;
+
+      data.forEach(row => {
+        const key = `${row.input_field}|${row.input_value}|${row.output_field}`;
+        if (!grouped[key]) {
+          grouped[key] = {
+            input_field: row.input_field,
+            input_value: row.input_value,
+            input_category: row.input_category,
+            output_field: row.output_field,
+            output_category: row.output_category,
+            support_count: 0,
+            change_count: 0
+          };
+        }
+        grouped[key].support_count++;
+        grouped[key].change_count += row.changed;
+      });
+
+      return Object.values(grouped)
+        .map(g => ({
+          ...g,
+          support: g.support_count / (totalClaims * OUTPUT_FIELDS.length),
+          confidence: g.change_count / g.support_count,
+          claims_with_input: g.support_count / OUTPUT_FIELDS.length
+        }))
+        .filter(g => g.support > minSupport && g.change_count > 10);
+    }
+
+    function calculateLift(rules, data) {
+      // Calculate baseline change rate for each output
+      const outputBaselines = {};
+      const totalRows = data.length;
+      
+      OUTPUT_FIELDS.forEach(out => {
+        const outputRows = data.filter(r => r.output_field === out.name);
+        const changeCount = outputRows.reduce((sum, r) => sum + r.changed, 0);
+        outputBaselines[out.name] = changeCount / outputRows.length;
+      });
+
+      return rules.map(rule => ({
+        ...rule,
+        baseline: outputBaselines[rule.output_field],
+        lift: rule.confidence / (outputBaselines[rule.output_field] || 0.01)
+      }));
+    }
+
+    function findTopRules(data, minSupport = 0.005, minConfidence = 0.15, minLift = 1.2) {
+      const supportResults = runSupportQuery(data, minSupport);
+      const withLift = calculateLift(supportResults, data);
+      
+      return withLift
+        .filter(r => r.confidence >= minConfidence && r.lift >= minLift)
+        .sort((a, b) => b.lift - a.lift);
+    }
+
+    // ============================================
+    // COMPONENTS
+    // ============================================
+
+    function DataPipelineViz() {
+      return html`
+        <div class="bg-slate-800 rounded-xl p-4 mb-4">
+          <h2 class="font-semibold text-slate-300 mb-3">Data Pipeline: Nested JSON → Columnar DB → SQL ARM</h2>
+          <div class="flex items-center gap-2 text-xs overflow-x-auto pb-2">
+            <div class="flex-shrink-0 bg-slate-700 rounded-lg p-3 text-center min-w-[100px]">
+              <div class="text-xl mb-1">📄</div>
+              <div class="text-slate-300 font-medium">420k</div>
+              <div class="text-slate-500 text-[10px]">Claim Pairs</div>
+            </div>
+            <div class="text-slate-500">→</div>
+            <div class="flex-shrink-0 bg-slate-700 rounded-lg p-3 text-center min-w-[100px]">
+              <div class="text-xl mb-1">🔧</div>
+              <div class="text-slate-300 font-medium">Flatten</div>
+              <div class="text-slate-500 text-[10px]">Unnest arrays</div>
+            </div>
+            <div class="text-slate-500">→</div>
+            <div class="flex-shrink-0 bg-amber-900/30 border border-amber-700 rounded-lg p-3 text-center min-w-[100px]">
+              <div class="text-xl mb-1">📊</div>
+              <div class="text-amber-400 font-medium">~1.26M</div>
+              <div class="text-slate-500 text-[10px]">Flattened rows</div>
+            </div>
+            <div class="text-slate-500">→</div>
+            <div class="flex-shrink-0 bg-cyan-900/30 border border-cyan-700 rounded-lg p-3 text-center min-w-[100px]">
+              <div class="text-xl mb-1">🦆</div>
+              <div class="text-cyan-400 font-medium">DuckDB</div>
+              <div class="text-slate-500 text-[10px]">Columnar storage</div>
+            </div>
+            <div class="text-slate-500">→</div>
+            <div class="flex-shrink-0 bg-emerald-900/30 border border-emerald-700 rounded-lg p-3 text-center min-w-[100px]">
+              <div class="text-xl mb-1">⚡</div>
+              <div class="text-emerald-400 font-medium">GROUP BY</div>
+              <div class="text-slate-500 text-[10px]">ARM via SQL</div>
+            </div>
+            <div class="text-slate-500">→</div>
+            <div class="flex-shrink-0 bg-purple-900/30 border border-purple-700 rounded-lg p-3 text-center min-w-[100px]">
+              <div class="text-xl mb-1">📋</div>
+              <div class="text-purple-400 font-medium">Rules</div>
+              <div class="text-slate-500 text-[10px]">Support, Conf, Lift</div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function SchemaViz({ rowCount }) {
+      return html`
+        <div class="bg-slate-800 rounded-xl p-4">
+          <h3 class="font-semibold text-slate-300 mb-2 text-sm">Flattened Schema</h3>
+          <div class="bg-slate-950 rounded-lg p-3 font-mono text-xs overflow-x-auto">
+            <div class="text-slate-500 mb-2">-- ~1.26M rows (420k claims × ~3 service lines)</div>
+            <table class="w-full">
+              <thead>
+                <tr class="text-slate-400 border-b border-slate-700">
+                  <th class="text-left py-1 pr-4">Column</th>
+                  <th class="text-left py-1 pr-4">Type</th>
+                  <th class="text-left py-1">Example</th>
+                </tr>
+              </thead>
+              <tbody class="text-slate-300">
+                <tr><td class="py-0.5 text-cyan-400">claim_id</td><td class="text-slate-500">VARCHAR</td><td>'CLM-100042'</td></tr>
+                <tr><td class="py-0.5 text-cyan-400">service_line_idx</td><td class="text-slate-500">INT</td><td>1</td></tr>
+                <tr class="border-t border-slate-800"><td colspan="3" class="py-1 text-slate-500 text-[10px]">-- 100 input columns</td></tr>
+                <tr><td class="py-0.5 text-amber-400">diagnosis_1</td><td class="text-slate-500">VARCHAR</td><td>'E11.9'</td></tr>
+                <tr><td class="py-0.5 text-amber-400">procedure_1</td><td class="text-slate-500">VARCHAR</td><td>'99214'</td></tr>
+                <tr><td class="py-0.5 text-amber-400">modifier_1</td><td class="text-slate-500">VARCHAR</td><td>'25'</td></tr>
+                <tr><td class="py-0.5 text-amber-400">place_of_service</td><td class="text-slate-500">VARCHAR</td><td>'23-ER'</td></tr>
+                <tr><td class="py-0.5 text-slate-500">...</td><td></td><td></td></tr>
+                <tr class="border-t border-slate-800"><td colspan="3" class="py-1 text-slate-500 text-[10px]">-- 80 output columns (changed flags)</td></tr>
+                <tr><td class="py-0.5 text-emerald-400">diagnosis_1_changed</td><td class="text-slate-500">BOOL</td><td>true</td></tr>
+                <tr><td class="py-0.5 text-emerald-400">procedure_1_changed</td><td class="text-slate-500">BOOL</td><td>false</td></tr>
+                <tr><td class="py-0.5 text-emerald-400">modifier_1_changed</td><td class="text-slate-500">BOOL</td><td>true</td></tr>
+                <tr><td class="py-0.5 text-slate-500">...</td><td></td><td></td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="text-[10px] text-slate-500 mt-2">
+            Wide format: 100 input cols + 80 changed flag cols. Service line array unnested into multiple rows per claim.
+          </div>
+        </div>
+      `;
+    }
+
+    function SQLQueryViz({ queryType, minSupport, minConfidence }) {
+      const queries = {
+        support: `-- Step 1: Calculate support for each input value → output change
+SELECT 
+    'diagnosis_1' as input_field,
+    diagnosis_1 as input_value,
+    'modifier_1' as output_field,
+    COUNT(*) as total_with_input,
+    SUM(modifier_1_changed::INT) as times_changed,
+    AVG(modifier_1_changed::INT) as confidence
+FROM claims_flat
+GROUP BY diagnosis_1
+HAVING COUNT(*) > ${Math.floor(minSupport * 1260000)}
+
+-- Repeat for each (input_col, output_col) pair
+-- Or use UNPIVOT / dynamic SQL to automate`,
+        
+        lift: `-- Step 2: Calculate lift vs baseline change rate
+WITH baseline AS (
+    SELECT 
+        AVG(diagnosis_1_changed::INT) as dx1_baseline,
+        AVG(modifier_1_changed::INT) as mod1_baseline,
+        AVG(procedure_1_changed::INT) as proc1_baseline
+        -- ... 80 baseline columns
+    FROM claims_flat
+),
+rules AS (
+    SELECT 
+        diagnosis_1 as input_value,
+        COUNT(*) as support,
+        AVG(modifier_1_changed::INT) as confidence
+    FROM claims_flat
+    GROUP BY diagnosis_1
+)
+SELECT 
+    r.*,
+    r.confidence / b.mod1_baseline as lift
+FROM rules r, baseline b
+WHERE r.confidence > ${minConfidence}
+ORDER BY lift DESC`,
+
+        full: `-- Full ARM query on wide-format table (~200ms on DuckDB)
+WITH baseline AS (
+    SELECT 
+        AVG(modifier_1_changed::INT) as mod1_base
+    FROM claims_flat
+),
+input_rules AS (
+    SELECT 
+        'place_of_service' as input_field,
+        place_of_service as input_value,
+        'modifier_1_changed' as output_field,
+        COUNT(*) as support_count,
+        AVG(modifier_1_changed::INT) as confidence
+    FROM claims_flat
+    GROUP BY place_of_service
+    
+    UNION ALL
+    
+    SELECT 
+        'auth_status' as input_field,
+        auth_status as input_value,
+        'modifier_1_changed' as output_field,
+        COUNT(*) as support_count,
+        AVG(modifier_1_changed::INT) as confidence
+    FROM claims_flat
+    GROUP BY auth_status
+    
+    -- ... repeat for other input columns
+)
+SELECT 
+    r.input_field,
+    r.input_value,
+    r.output_field,
+    r.support_count,
+    r.confidence,
+    r.confidence / b.mod1_base as lift
+FROM input_rules r, baseline b
+WHERE r.support_count > 500
+  AND r.confidence > 0.15
+  AND r.confidence / b.mod1_base > 1.2
+ORDER BY lift DESC;`
+      };
+
+      return html`
+        <div class="bg-slate-950 rounded-lg p-3 font-mono text-[10px] overflow-x-auto max-h-64">
+          <pre class="text-slate-400 whitespace-pre">${queries[queryType]}</pre>
+        </div>
+      `;
+    }
+
+    function SampleDataTable({ data }) {
+      // Generate sample wide-format rows
+      const sampleRows = [
+        { claim_id: 'CLM-100001', svc_idx: 1, diagnosis_1: 'E11.9', procedure_1: '99214', modifier_1: '25', place_of_service: '11-Office', auth_status: 'approved', dx1_changed: true, proc1_changed: false, mod1_changed: true },
+        { claim_id: 'CLM-100001', svc_idx: 2, diagnosis_1: 'I10', procedure_1: '36415', modifier_1: 'NULL', place_of_service: '11-Office', auth_status: 'approved', dx1_changed: false, proc1_changed: false, mod1_changed: false },
+        { claim_id: 'CLM-100001', svc_idx: 3, diagnosis_1: 'E78.5', procedure_1: '85025', modifier_1: 'NULL', place_of_service: '11-Office', auth_status: 'approved', dx1_changed: false, proc1_changed: true, mod1_changed: false },
+        { claim_id: 'CLM-100002', svc_idx: 1, diagnosis_1: 'J06.9', procedure_1: '99283', modifier_1: 'NULL', place_of_service: '23-ER', auth_status: 'pending', dx1_changed: false, proc1_changed: false, mod1_changed: true },
+        { claim_id: 'CLM-100002', svc_idx: 2, diagnosis_1: 'R10.9', procedure_1: '71046', modifier_1: '59', place_of_service: '23-ER', auth_status: 'pending', dx1_changed: true, proc1_changed: false, mod1_changed: false },
+        { claim_id: 'CLM-100003', svc_idx: 1, diagnosis_1: 'M54.5', procedure_1: '97110', modifier_1: 'NULL', place_of_service: '11-Office', auth_status: 'not_required', dx1_changed: false, proc1_changed: false, mod1_changed: true },
+      ];
+      
+      return html`
+        <div class="bg-slate-800 rounded-xl p-4">
+          <h3 class="font-semibold text-slate-300 mb-2 text-sm">Sample Flattened Rows (Wide Format)</h3>
+          <div class="overflow-x-auto">
+            <table class="w-full text-[10px] font-mono">
+              <thead>
+                <tr class="text-slate-400 border-b border-slate-700">
+                  <th class="text-left py-1 px-1 text-cyan-400">claim_id</th>
+                  <th class="text-left py-1 px-1 text-cyan-400">svc</th>
+                  <th class="text-left py-1 px-1 text-amber-400">dx1</th>
+                  <th class="text-left py-1 px-1 text-amber-400">proc1</th>
+                  <th class="text-left py-1 px-1 text-amber-400">mod1</th>
+                  <th class="text-left py-1 px-1 text-amber-400">pos</th>
+                  <th class="text-left py-1 px-1 text-amber-400">auth</th>
+                  <th class="text-left py-1 px-1 text-emerald-400">dx1_chg</th>
+                  <th class="text-left py-1 px-1 text-emerald-400">proc1_chg</th>
+                  <th class="text-left py-1 px-1 text-emerald-400">mod1_chg</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${sampleRows.map((row, i) => html`
+                  <tr key=${i} class="border-b border-slate-700/50">
+                    <td class="py-1 px-1 text-slate-500">${row.claim_id}</td>
+                    <td class="py-1 px-1 text-slate-500">${row.svc_idx}</td>
+                    <td class="py-1 px-1 text-slate-300">${row.diagnosis_1}</td>
+                    <td class="py-1 px-1 text-slate-300">${row.procedure_1}</td>
+                    <td class="py-1 px-1 text-slate-400">${row.modifier_1}</td>
+                    <td class="py-1 px-1 text-slate-300">${row.place_of_service}</td>
+                    <td class="py-1 px-1 text-slate-300">${row.auth_status}</td>
+                    <td class="py-1 px-1 ${row.dx1_changed ? 'text-emerald-400' : 'text-slate-600'}">${row.dx1_changed ? '✓' : '–'}</td>
+                    <td class="py-1 px-1 ${row.proc1_changed ? 'text-emerald-400' : 'text-slate-600'}">${row.proc1_changed ? '✓' : '–'}</td>
+                    <td class="py-1 px-1 ${row.mod1_changed ? 'text-emerald-400' : 'text-slate-600'}">${row.mod1_changed ? '✓' : '–'}</td>
+                  </tr>
+                `)}
+              </tbody>
+            </table>
+          </div>
+          <div class="text-[10px] text-slate-500 mt-2">
+            Each service line = 1 row. 100 input columns (showing 5) + 80 _changed flag columns (showing 3).
+          </div>
+        </div>
+      `;
+    }
+
+    function RuleCard({ rule, rank }) {
+      return html`
+        <div class="bg-slate-800/50 border border-slate-700 rounded-lg p-3 hover:bg-slate-800 transition-colors">
+          <div class="flex items-start justify-between mb-2">
+            <div class="flex items-center gap-2">
+              <span class="text-slate-500 text-xs">#${rank}</span>
+              <span 
+                class="px-2 py-0.5 rounded text-xs font-medium"
+                style=${{ backgroundColor: CATEGORY_COLORS[rule.input_category] + '33', color: CATEGORY_COLORS[rule.input_category] }}
+              >
+                ${rule.input_field}
+              </span>
+              <span class="text-slate-400">=</span>
+              <span class="text-white font-mono text-xs">${rule.input_value}</span>
+            </div>
+            <span class="text-amber-400 font-mono text-sm font-bold">${rule.lift.toFixed(2)}x</span>
+          </div>
+          
+          <div class="flex items-center gap-2 mb-2">
+            <span class="text-slate-500 text-lg">→</span>
+            <span 
+              class="px-2 py-0.5 rounded text-xs font-medium"
+              style=${{ backgroundColor: CATEGORY_COLORS[rule.output_category] + '33', color: CATEGORY_COLORS[rule.output_category] }}
+            >
+              ${rule.output_field} changed
+            </span>
+          </div>
+          
+          <div class="flex gap-4 text-[10px]">
+            <div>
+              <span class="text-slate-500">Support:</span>
+              <span class="text-slate-300 ml-1">${(rule.support * 100).toFixed(2)}%</span>
+            </div>
+            <div>
+              <span class="text-slate-500">Confidence:</span>
+              <span class="text-emerald-400 ml-1">${(rule.confidence * 100).toFixed(1)}%</span>
+            </div>
+            <div>
+              <span class="text-slate-500">Baseline:</span>
+              <span class="text-slate-400 ml-1">${(rule.baseline * 100).toFixed(1)}%</span>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function RuleInterpretation({ rule }) {
+      if (!rule) return null;
+      
+      const improvement = ((rule.confidence - rule.baseline) * 100).toFixed(1);
+      
+      return html`
+        <div class="bg-amber-900/20 border border-amber-700 rounded-xl p-4 mt-4">
+          <h3 class="font-semibold text-amber-400 mb-2 text-sm">Rule Interpretation</h3>
+          <p class="text-sm text-slate-300">
+            When <span class="text-cyan-400 font-medium">${rule.input_field}</span> = 
+            <span class="text-white font-mono">"${rule.input_value}"</span>, 
+            the field <span class="text-emerald-400 font-medium">${rule.output_field}</span> is 
+            <span class="text-amber-400 font-bold">${rule.lift.toFixed(1)}x</span> more likely to need correction.
+          </p>
+          <p class="text-xs text-slate-400 mt-2">
+            Baseline change rate: ${(rule.baseline * 100).toFixed(1)}% → 
+            With this input: ${(rule.confidence * 100).toFixed(1)}% 
+            (+${improvement} percentage points)
+          </p>
+        </div>
+      `;
+    }
+
+    function PerformanceComparison() {
+      return html`
+        <div class="bg-slate-800 rounded-xl p-4">
+          <h3 class="font-semibold text-slate-300 mb-3 text-sm">Why SQL-Based ARM Works</h3>
+          <div class="grid grid-cols-2 gap-4">
+            <div class="bg-red-900/20 border border-red-800 rounded-lg p-3">
+              <div class="text-red-400 font-medium text-xs mb-2">❌ Traditional Apriori</div>
+              <div class="text-[10px] text-slate-400 space-y-1">
+                <div>• Generate all candidate itemsets</div>
+                <div>• 100 inputs × 70 values = 7,000 items</div>
+                <div>• 80 outputs × 70 values = 5,600 items</div>
+                <div>• Combinatorial explosion</div>
+                <div>• Multiple passes over data</div>
+              </div>
+            </div>
+            <div class="bg-emerald-900/20 border border-emerald-800 rounded-lg p-3">
+              <div class="text-emerald-400 font-medium text-xs mb-2">✓ SQL GROUP BY</div>
+              <div class="text-[10px] text-slate-400 space-y-1">
+                <div>• Wide table: 1.26M rows × 180 cols</div>
+                <div>• GROUP BY each input column</div>
+                <div>• AVG() the output _changed flags</div>
+                <div>• Single vectorized scan</div>
+                <div>• ~200ms on DuckDB</div>
+              </div>
+            </div>
+          </div>
+          <div class="mt-3 p-2 bg-slate-900 rounded text-[10px] text-slate-500">
+            <span class="text-cyan-400">Key insight:</span> Wide format + columnar DB = 
+            ARM becomes simple aggregation. No itemset generation needed.
+          </div>
+        </div>
+      `;
+    }
+
+    function FilterControls({ minSupport, setMinSupport, minConfidence, setMinConfidence, minLift, setMinLift }) {
+      return html`
+        <div class="flex flex-wrap gap-4 items-end">
+          <div>
+            <label class="text-[10px] text-slate-400 block mb-1">
+              Min Support: ${(minSupport * 100).toFixed(1)}%
+            </label>
+            <input
+              type="range"
+              min="0.001"
+              max="0.05"
+              step="0.001"
+              value=${minSupport}
+              onInput=${(e) => setMinSupport(parseFloat(e.target.value))}
+              class="w-24"
+            />
+          </div>
+          <div>
+            <label class="text-[10px] text-slate-400 block mb-1">
+              Min Confidence: ${(minConfidence * 100).toFixed(0)}%
+            </label>
+            <input
+              type="range"
+              min="0.1"
+              max="0.5"
+              step="0.05"
+              value=${minConfidence}
+              onInput=${(e) => setMinConfidence(parseFloat(e.target.value))}
+              class="w-24"
+            />
+          </div>
+          <div>
+            <label class="text-[10px] text-slate-400 block mb-1">
+              Min Lift: ${minLift.toFixed(1)}x
+            </label>
+            <input
+              type="range"
+              min="1.0"
+              max="3.0"
+              step="0.1"
+              value=${minLift}
+              onInput=${(e) => setMinLift(parseFloat(e.target.value))}
+              class="w-24"
+            />
+          </div>
+        </div>
+      `;
+    }
+
+    function OutputFieldFilter({ selected, onChange, rules }) {
+      const outputFields = [...new Set(rules.map(r => r.output_field))];
+      
+      return html`
+        <div class="flex flex-wrap gap-2">
+          <button
+            onClick=${() => onChange(null)}
+            class="px-2 py-1 rounded text-xs transition-colors ${
+              selected === null ? 'bg-cyan-600 text-white' : 'bg-slate-700 text-slate-400 hover:bg-slate-600'
+            }"
+          >
+            All
+          </button>
+          ${outputFields.map(field => html`
+            <button
+              key=${field}
+              onClick=${() => onChange(field)}
+              class="px-2 py-1 rounded text-xs transition-colors ${
+                selected === field ? 'bg-cyan-600 text-white' : 'bg-slate-700 text-slate-400 hover:bg-slate-600'
+              }"
+            >
+              ${field}
+            </button>
+          `)}
+        </div>
+      `;
+    }
+
+    // ============================================
+    // MAIN APP
+    // ============================================
+
+    function App() {
+      const [minSupport, setMinSupport] = useState(0.005);
+      const [minConfidence, setMinConfidence] = useState(0.15);
+      const [minLift, setMinLift] = useState(1.2);
+      const [selectedOutput, setSelectedOutput] = useState(null);
+      const [selectedRule, setSelectedRule] = useState(null);
+      const [queryView, setQueryView] = useState('support');
+      const [dataKey, setDataKey] = useState(0);
+
+      // Generate data
+      const { data, rules } = useMemo(() => {
+        const data = generateFlattenedData(5000);
+        const rules = findTopRules(data, minSupport, minConfidence, minLift);
+        return { data, rules };
+      }, [dataKey, minSupport, minConfidence, minLift]);
+
+      const filteredRules = selectedOutput 
+        ? rules.filter(r => r.output_field === selectedOutput)
+        : rules;
+
+      const totalClaims = new Set(data.map(r => r.claim_id)).size;
+
+      return html`
+        <div class="min-h-screen bg-slate-900 text-white p-4">
+          <div class="max-w-7xl mx-auto">
+            <!-- Header -->
+            <div class="text-center mb-4">
+              <h1 class="text-2xl font-bold mb-1">SQL-Based Association Rule Mining</h1>
+              <p class="text-slate-400 text-sm">
+                Flattened claim data + DuckDB = ARM via GROUP BY queries
+              </p>
+            </div>
+            
+            <!-- Pipeline -->
+            <${DataPipelineViz} />
+            
+            <!-- Stats -->
+            <div class="flex items-center justify-center gap-6 mb-4 text-xs">
+              <div class="flex items-center gap-2">
+                <span class="text-slate-500">Claims:</span>
+                <span class="font-mono text-white">420k</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <span class="text-slate-500">Avg Svc Lines:</span>
+                <span class="font-mono text-white">~3</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <span class="text-slate-500">Flattened Rows:</span>
+                <span class="font-mono text-amber-400">~1.26M</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <span class="text-slate-500">Input Cols:</span>
+                <span class="font-mono text-cyan-400">100</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <span class="text-slate-500">Output Cols:</span>
+                <span class="font-mono text-emerald-400">80</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <span class="text-slate-500">Rules Found:</span>
+                <span class="font-mono text-purple-400">${rules.length}</span>
+              </div>
+              <button
+                onClick=${() => setDataKey(k => k + 1)}
+                class="px-3 py-1 bg-slate-700 hover:bg-slate-600 rounded text-xs"
+              >
+                Regenerate
+              </button>
+            </div>
+
+            <div class="grid lg:grid-cols-12 gap-4">
+              <!-- Left: Schema & Sample Data -->
+              <div class="lg:col-span-4 space-y-4">
+                <${SchemaViz} rowCount=${data.length} />
+                <${SampleDataTable} data=${data} />
+                <${PerformanceComparison} />
+              </div>
+              
+              <!-- Center: SQL Queries -->
+              <div class="lg:col-span-4 space-y-4">
+                <div class="bg-slate-800 rounded-xl p-4">
+                  <div class="flex items-center justify-between mb-3">
+                    <h3 class="font-semibold text-slate-300 text-sm">ARM Query</h3>
+                    <div class="flex gap-1">
+                      ${['support', 'lift', 'full'].map(q => html`
+                        <button
+                          key=${q}
+                          onClick=${() => setQueryView(q)}
+                          class="px-2 py-0.5 rounded text-[10px] transition-colors ${
+                            queryView === q ? 'bg-cyan-600 text-white' : 'bg-slate-700 text-slate-400'
+                          }"
+                        >
+                          ${q}
+                        </button>
+                      `)}
+                    </div>
+                  </div>
+                  <${SQLQueryViz} queryType=${queryView} minSupport=${minSupport} minConfidence=${minConfidence} />
+                </div>
+                
+                <div class="bg-slate-800 rounded-xl p-4">
+                  <h3 class="font-semibold text-slate-300 mb-3 text-sm">Filter Rules</h3>
+                  <${FilterControls}
+                    minSupport=${minSupport}
+                    setMinSupport=${setMinSupport}
+                    minConfidence=${minConfidence}
+                    setMinConfidence=${setMinConfidence}
+                    minLift=${minLift}
+                    setMinLift=${setMinLift}
+                  />
+                </div>
+                
+                <${RuleInterpretation} rule=${selectedRule} />
+              </div>
+              
+              <!-- Right: Discovered Rules -->
+              <div class="lg:col-span-4 space-y-4">
+                <div class="bg-slate-800 rounded-xl p-4">
+                  <h3 class="font-semibold text-slate-300 mb-2 text-sm">Filter by Output Field</h3>
+                  <${OutputFieldFilter} 
+                    selected=${selectedOutput}
+                    onChange=${setSelectedOutput}
+                    rules=${rules}
+                  />
+                </div>
+                
+                <div class="bg-slate-800 rounded-xl p-4">
+                  <h3 class="font-semibold text-slate-300 mb-1 text-sm">
+                    Top Rules ${selectedOutput ? `for ${selectedOutput}` : ''}
+                  </h3>
+                  <p class="text-[10px] text-slate-500 mb-3">Ranked by lift. Click for interpretation.</p>
+                  
+                  <div class="space-y-2 max-h-[450px] overflow-y-auto pr-1">
+                    ${filteredRules.slice(0, 20).map((rule, i) => html`
+                      <div key=${i} onClick=${() => setSelectedRule(rule)} class="cursor-pointer">
+                        <${RuleCard} rule=${rule} rank=${i + 1} />
+                      </div>
+                    `)}
+                    ${filteredRules.length === 0 && html`
+                      <div class="text-center text-slate-500 py-8">
+                        No rules match current filters
+                      </div>
+                    `}
+                  </div>
+                </div>
+              </div>
+            </div>
+            
+            <!-- Footer -->
+            <div class="mt-4 bg-slate-800 rounded-xl p-4 text-xs text-slate-400">
+              <h3 class="font-semibold text-slate-300 mb-2">Summary</h3>
+              <p>
+                By unnesting the service line array and creating a wide table (100 input columns + 80 output _changed flags),
+                ARM becomes a simple SQL aggregation problem. For each input column, GROUP BY its values and compute 
+                AVG(output_changed) to get confidence. Compare against baseline change rates to get lift.
+                DuckDB scans 1.26M rows × 180 columns in ~200ms. No Apriori candidate generation needed.
+              </p>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    render(html`<${App} />`, document.getElementById('app'));
+  </script>
+  <script>
+    // Report height to parent for iframe auto-sizing
+    function reportHeight() {
+      const height = Math.max(
+        document.body.scrollHeight,
+        document.body.offsetHeight,
+        document.documentElement.scrollHeight,
+        document.documentElement.offsetHeight
+      );
+      if (window.parent !== window) {
+        window.parent.postMessage({ type: 'iframeResize', height: height }, '*');
+      }
+    }
+    setTimeout(reportHeight, 100);
+    setTimeout(reportHeight, 500);
+    setTimeout(reportHeight, 1000);
+    window.addEventListener('resize', reportHeight);
+    new MutationObserver(reportHeight).observe(document.body, { childList: true, subtree: true });
+  </script>
+</body>
+</html>

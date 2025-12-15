@@ -1,0 +1,890 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Field Change Predictor - Multi-Tree SHAP + Constrained ARM</title>
+  <script src="https://unpkg.com/preact@10.19.3/dist/preact.umd.js"></script>
+  <script src="https://unpkg.com/preact@10.19.3/hooks/dist/hooks.umd.js"></script>
+  <script src="https://unpkg.com/htm@3.1.1/dist/htm.umd.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-900">
+  <div id="app"></div>
+  <script>
+    const { h, render } = preact;
+    const { useState, useMemo, useCallback } = preactHooks;
+    const html = htm.bind(h);
+
+    // ============================================
+    // FIELD DEFINITIONS
+    // ============================================
+
+    // Top 100 most populated input fields (simulated)
+    const INPUT_FIELDS = [
+      { name: 'total_charged', category: 'billing', populationRate: 0.99 },
+      { name: 'diagnosis_code_1', category: 'clinical', populationRate: 0.98 },
+      { name: 'procedure_code_1', category: 'clinical', populationRate: 0.97 },
+      { name: 'place_of_service', category: 'service', populationRate: 0.96 },
+      { name: 'provider_npi', category: 'provider', populationRate: 0.95 },
+      { name: 'member_id', category: 'patient', populationRate: 0.99 },
+      { name: 'service_date', category: 'service', populationRate: 0.98 },
+      { name: 'patient_age', category: 'patient', populationRate: 0.94 },
+      { name: 'patient_gender', category: 'patient', populationRate: 0.93 },
+      { name: 'provider_specialty', category: 'provider', populationRate: 0.91 },
+      { name: 'auth_status', category: 'authorization', populationRate: 0.88 },
+      { name: 'auth_number', category: 'authorization', populationRate: 0.65 },
+      { name: 'plan_type', category: 'patient', populationRate: 0.92 },
+      { name: 'network_status', category: 'provider', populationRate: 0.90 },
+      { name: 'diagnosis_code_2', category: 'clinical', populationRate: 0.72 },
+      { name: 'procedure_code_2', category: 'clinical', populationRate: 0.68 },
+      { name: 'units_billed', category: 'billing', populationRate: 0.89 },
+      { name: 'modifier_1', category: 'clinical', populationRate: 0.55 },
+      { name: 'referring_npi', category: 'provider', populationRate: 0.45 },
+      { name: 'facility_code', category: 'service', populationRate: 0.78 },
+      { name: 'admission_date', category: 'service', populationRate: 0.35 },
+      { name: 'discharge_date', category: 'service', populationRate: 0.34 },
+      { name: 'drg_code', category: 'clinical', populationRate: 0.28 },
+      { name: 'revenue_code', category: 'billing', populationRate: 0.67 },
+      { name: 'allowed_amount', category: 'billing', populationRate: 0.82 },
+    ].slice(0, 25); // Show subset for UI
+
+    // Top 80 fields that change on resubmission (simulated)
+    const OUTPUT_FIELDS = [
+      { name: 'diagnosis_code_1', changeRate: 0.32, category: 'clinical' },
+      { name: 'procedure_code_1', changeRate: 0.28, category: 'clinical' },
+      { name: 'modifier_1', changeRate: 0.25, category: 'clinical' },
+      { name: 'auth_number', changeRate: 0.22, category: 'authorization' },
+      { name: 'place_of_service', changeRate: 0.19, category: 'service' },
+      { name: 'units_billed', changeRate: 0.18, category: 'billing' },
+      { name: 'provider_npi', changeRate: 0.15, category: 'provider' },
+      { name: 'diagnosis_code_2', changeRate: 0.14, category: 'clinical' },
+      { name: 'referring_npi', changeRate: 0.12, category: 'provider' },
+      { name: 'revenue_code', changeRate: 0.11, category: 'billing' },
+      { name: 'facility_code', changeRate: 0.10, category: 'service' },
+      { name: 'service_date', changeRate: 0.08, category: 'service' },
+    ];
+
+    const CATEGORY_COLORS = {
+      billing: '#f59e0b',
+      clinical: '#3b82f6',
+      service: '#10b981',
+      provider: '#ec4899',
+      patient: '#8b5cf6',
+      authorization: '#ef4444'
+    };
+
+    // ============================================
+    // DATA GENERATION
+    // ============================================
+
+    function generateClaimPair(id) {
+      // Original claim values
+      const original = {
+        total_charged: 500 + Math.random() * 4500,
+        diagnosis_code_1: ['E11.9', 'I10', 'J06.9', 'M54.5', 'F32.9'][Math.floor(Math.random() * 5)],
+        procedure_code_1: ['99213', '99214', '99215', '99283', '99284'][Math.floor(Math.random() * 5)],
+        place_of_service: ['11', '21', '22', '23'][Math.floor(Math.random() * 4)],
+        provider_npi: `${1000000000 + Math.floor(Math.random() * 900000000)}`,
+        member_id: `MBR-${50000 + Math.floor(Math.random() * 50000)}`,
+        service_date: new Date(Date.now() - Math.random() * 60 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
+        patient_age: 18 + Math.floor(Math.random() * 70),
+        patient_gender: Math.random() > 0.5 ? 'M' : 'F',
+        provider_specialty: ['Family Medicine', 'Internal Medicine', 'Cardiology', 'Orthopedics'][Math.floor(Math.random() * 4)],
+        auth_status: Math.random() > 0.3 ? 'approved' : (Math.random() > 0.5 ? 'pending' : 'missing'),
+        auth_number: Math.random() > 0.4 ? `AUTH-${Math.floor(Math.random() * 1000000)}` : null,
+        plan_type: ['HMO', 'PPO', 'EPO'][Math.floor(Math.random() * 3)],
+        network_status: Math.random() > 0.2 ? 'in_network' : 'out_of_network',
+        diagnosis_code_2: Math.random() > 0.5 ? ['E78.5', 'I25.10', 'Z23'][Math.floor(Math.random() * 3)] : null,
+        procedure_code_2: Math.random() > 0.6 ? ['36415', '85025', '80053'][Math.floor(Math.random() * 3)] : null,
+        units_billed: 1 + Math.floor(Math.random() * 4),
+        modifier_1: Math.random() > 0.5 ? ['25', '59', '76', 'GT'][Math.floor(Math.random() * 4)] : null,
+        referring_npi: Math.random() > 0.6 ? `${1000000000 + Math.floor(Math.random() * 900000000)}` : null,
+        facility_code: Math.random() > 0.3 ? `FAC-${Math.floor(Math.random() * 1000)}` : null,
+      };
+
+      // Determine which fields change (with realistic patterns)
+      const changes = {};
+      
+      // High charges + missing auth → diagnosis often changes
+      if (original.total_charged > 2000 && original.auth_status === 'missing') {
+        if (Math.random() > 0.3) changes.diagnosis_code_1 = true;
+        if (Math.random() > 0.5) changes.auth_number = true;
+      }
+      
+      // ER visits → place of service and modifier often change
+      if (original.place_of_service === '23') {
+        if (Math.random() > 0.4) changes.modifier_1 = true;
+        if (Math.random() > 0.6) changes.place_of_service = true;
+      }
+      
+      // Out of network → provider info changes
+      if (original.network_status === 'out_of_network') {
+        if (Math.random() > 0.4) changes.provider_npi = true;
+        if (Math.random() > 0.5) changes.referring_npi = true;
+      }
+      
+      // High units → units and procedure often change
+      if (original.units_billed > 2) {
+        if (Math.random() > 0.4) changes.units_billed = true;
+        if (Math.random() > 0.5) changes.procedure_code_1 = true;
+      }
+      
+      // Certain specialties + procedures → modifier changes
+      if (['Cardiology', 'Orthopedics'].includes(original.provider_specialty)) {
+        if (Math.random() > 0.5) changes.modifier_1 = true;
+      }
+      
+      // Random noise
+      OUTPUT_FIELDS.forEach(f => {
+        if (!changes[f.name] && Math.random() < f.changeRate * 0.3) {
+          changes[f.name] = true;
+        }
+      });
+
+      return { id, original, changes };
+    }
+
+    function generateDataset(n = 1000) {
+      return Array.from({ length: n }, (_, i) => generateClaimPair(i));
+    }
+
+    // ============================================
+    // FEATURE EXTRACTION
+    // ============================================
+
+    function extractFeatures(claim) {
+      const o = claim.original;
+      return [
+        o.total_charged,
+        o.diagnosis_code_1 === 'E11.9' ? 1 : 0,
+        o.diagnosis_code_1 === 'I10' ? 1 : 0,
+        o.diagnosis_code_1 === 'J06.9' ? 1 : 0,
+        o.place_of_service === '23' ? 1 : 0, // ER
+        o.place_of_service === '21' ? 1 : 0, // Inpatient
+        o.auth_status === 'missing' ? 1 : 0,
+        o.auth_status === 'pending' ? 1 : 0,
+        o.network_status === 'out_of_network' ? 1 : 0,
+        o.patient_age,
+        o.units_billed,
+        o.provider_specialty === 'Cardiology' ? 1 : 0,
+        o.provider_specialty === 'Orthopedics' ? 1 : 0,
+        o.modifier_1 ? 1 : 0,
+        o.diagnosis_code_2 ? 1 : 0,
+        o.auth_number ? 1 : 0,
+        o.referring_npi ? 1 : 0,
+        o.plan_type === 'HMO' ? 1 : 0,
+        o.plan_type === 'PPO' ? 1 : 0,
+        o.total_charged > 2000 ? 1 : 0,
+      ];
+    }
+
+    const FEATURE_NAMES = [
+      'total_charged', 'dx_diabetes', 'dx_hypertension', 'dx_respiratory',
+      'pos_emergency', 'pos_inpatient', 'auth_missing', 'auth_pending',
+      'out_of_network', 'patient_age', 'units_billed', 'spec_cardiology',
+      'spec_orthopedics', 'has_modifier', 'has_secondary_dx', 'has_auth_number',
+      'has_referring', 'plan_hmo', 'plan_ppo', 'high_charge'
+    ];
+
+    // ============================================
+    // DECISION TREE
+    // ============================================
+
+    class TreeNode {
+      constructor(depth = 0) {
+        this.depth = depth;
+        this.featureIndex = null;
+        this.threshold = null;
+        this.left = null;
+        this.right = null;
+        this.prediction = null;
+        this.samples = [];
+        this.isLeaf = false;
+        this.id = Math.random().toString(36).substr(2, 9);
+        this.classCounts = [0, 0];
+      }
+    }
+
+    function giniImpurity(labels) {
+      if (labels.length === 0) return 0;
+      const counts = [0, 0];
+      labels.forEach(l => counts[l]++);
+      let impurity = 1;
+      counts.forEach(count => {
+        const prob = count / labels.length;
+        impurity -= prob * prob;
+      });
+      return impurity;
+    }
+
+    function findBestSplit(data, labels, featureIndex) {
+      const values = [...new Set(data.map(d => d[featureIndex]))].sort((a, b) => a - b);
+      
+      let bestGain = -Infinity;
+      let bestThreshold = null;
+      
+      const parentGini = giniImpurity(labels);
+      
+      for (let i = 0; i < values.length - 1; i++) {
+        const threshold = (values[i] + values[i + 1]) / 2;
+        
+        const leftIndices = [], rightIndices = [];
+        data.forEach((d, idx) => {
+          if (d[featureIndex] <= threshold) leftIndices.push(idx);
+          else rightIndices.push(idx);
+        });
+        
+        if (leftIndices.length === 0 || rightIndices.length === 0) continue;
+        
+        const leftGini = giniImpurity(leftIndices.map(i => labels[i]));
+        const rightGini = giniImpurity(rightIndices.map(i => labels[i]));
+        
+        const weightedGini = (leftIndices.length * leftGini + rightIndices.length * rightGini) / labels.length;
+        const gain = parentGini - weightedGini;
+        
+        if (gain > bestGain) {
+          bestGain = gain;
+          bestThreshold = threshold;
+        }
+      }
+      
+      return { gain: bestGain, threshold: bestThreshold };
+    }
+
+    function buildTree(data, labels, maxDepth = 3, minSamples = 20) {
+      const root = new TreeNode(0);
+      
+      function build(node, indices) {
+        const nodeLabels = indices.map(i => labels[i]);
+        const nodeData = indices.map(i => data[i]);
+        
+        node.samples = indices;
+        node.classCounts = [
+          nodeLabels.filter(l => l === 0).length,
+          nodeLabels.filter(l => l === 1).length
+        ];
+        
+        if ([...new Set(nodeLabels)].length === 1 || node.depth >= maxDepth || indices.length < minSamples) {
+          node.isLeaf = true;
+          node.prediction = node.classCounts[1] > node.classCounts[0] ? 1 : 0;
+          return;
+        }
+        
+        let bestFeature = 0, bestThreshold = null, bestGain = -Infinity;
+        
+        for (let f = 0; f < FEATURE_NAMES.length; f++) {
+          const result = findBestSplit(nodeData, nodeLabels, f);
+          if (result.gain > bestGain && result.threshold !== null) {
+            bestGain = result.gain;
+            bestFeature = f;
+            bestThreshold = result.threshold;
+          }
+        }
+        
+        if (bestThreshold === null || bestGain <= 0.001) {
+          node.isLeaf = true;
+          node.prediction = node.classCounts[1] > node.classCounts[0] ? 1 : 0;
+          return;
+        }
+        
+        node.featureIndex = bestFeature;
+        node.threshold = bestThreshold;
+        
+        const leftIndices = [], rightIndices = [];
+        indices.forEach(i => {
+          if (data[i][bestFeature] <= bestThreshold) leftIndices.push(i);
+          else rightIndices.push(i);
+        });
+        
+        node.left = new TreeNode(node.depth + 1);
+        node.right = new TreeNode(node.depth + 1);
+        
+        build(node.left, leftIndices);
+        build(node.right, rightIndices);
+      }
+      
+      build(root, data.map((_, i) => i));
+      return root;
+    }
+
+    // ============================================
+    // SHAP CALCULATION
+    // ============================================
+
+    function calculateSHAP(tree, data) {
+      const shapValues = data.map(() => new Array(FEATURE_NAMES.length).fill(0));
+      
+      data.forEach((sample, sampleIdx) => {
+        const path = [];
+        let node = tree;
+        
+        while (!node.isLeaf) {
+          path.push({
+            featureIndex: node.featureIndex,
+            goLeft: sample[node.featureIndex] <= node.threshold,
+            node
+          });
+          node = sample[node.featureIndex] <= node.threshold ? node.left : node.right;
+        }
+        
+        path.forEach(step => {
+          const leftProb = step.node.left.samples.length / step.node.samples.length;
+          const rightProb = step.node.right.samples.length / step.node.samples.length;
+          
+          const leftVal = step.node.left.classCounts[1] / (step.node.left.classCounts[0] + step.node.left.classCounts[1] || 1);
+          const rightVal = step.node.right.classCounts[1] / (step.node.right.classCounts[0] + step.node.right.classCounts[1] || 1);
+          
+          const expected = leftProb * leftVal + rightProb * rightVal;
+          const actual = step.goLeft ? leftVal : rightVal;
+          
+          shapValues[sampleIdx][step.featureIndex] += actual - expected;
+        });
+      });
+      
+      return shapValues;
+    }
+
+    function getTopFeatures(shapValues, n = 4) {
+      const importance = FEATURE_NAMES.map((name, idx) => ({
+        name,
+        index: idx,
+        importance: shapValues.reduce((sum, row) => sum + Math.abs(row[idx]), 0) / shapValues.length
+      }));
+      return importance.sort((a, b) => b.importance - a.importance).slice(0, n);
+    }
+
+    // ============================================
+    // ASSOCIATION RULE MINING
+    // ============================================
+
+    function discretizeFeature(value, featureName) {
+      if (featureName === 'total_charged') {
+        if (value < 1000) return 'low_charge';
+        if (value < 2500) return 'med_charge';
+        return 'high_charge';
+      }
+      if (featureName === 'patient_age') {
+        if (value < 35) return 'young';
+        if (value < 55) return 'middle';
+        return 'senior';
+      }
+      if (featureName === 'units_billed') {
+        return value > 2 ? 'multi_unit' : 'single_unit';
+      }
+      // Binary features
+      return value > 0.5 ? `${featureName}=yes` : `${featureName}=no`;
+    }
+
+    function runConstrainedARM(data, labels, topFeatures, outputName) {
+      // Build transactions with only top features + output
+      const transactions = data.map((row, i) => {
+        const items = topFeatures.map(f => discretizeFeature(row[f.index], f.name));
+        if (labels[i] === 1) items.push(`${outputName}_changed`);
+        return items;
+      });
+      
+      // Count itemset support
+      const itemCounts = {};
+      const pairCounts = {};
+      const n = transactions.length;
+      
+      transactions.forEach(trans => {
+        const unique = [...new Set(trans)];
+        unique.forEach(item => {
+          itemCounts[item] = (itemCounts[item] || 0) + 1;
+        });
+        
+        for (let i = 0; i < unique.length; i++) {
+          for (let j = i + 1; j < unique.length; j++) {
+            const key = [unique[i], unique[j]].sort().join('|');
+            pairCounts[key] = (pairCounts[key] || 0) + 1;
+          }
+        }
+      });
+      
+      // Generate rules where consequent is the output change
+      const rules = [];
+      const outputItem = `${outputName}_changed`;
+      const outputSupport = (itemCounts[outputItem] || 0) / n;
+      
+      Object.entries(pairCounts).forEach(([key, count]) => {
+        const [item1, item2] = key.split('|');
+        
+        if (item2 === outputItem && !item1.includes('_changed')) {
+          const antecedentSupport = itemCounts[item1] / n;
+          const support = count / n;
+          const confidence = support / antecedentSupport;
+          const lift = confidence / outputSupport;
+          
+          if (support > 0.03 && confidence > 0.3 && lift > 1.1) {
+            rules.push({
+              antecedent: [item1],
+              consequent: outputItem,
+              support,
+              confidence,
+              lift
+            });
+          }
+        }
+      });
+      
+      // Also check 2-item antecedents
+      const antecedentItems = Object.keys(itemCounts).filter(i => !i.includes('_changed'));
+      for (let i = 0; i < antecedentItems.length; i++) {
+        for (let j = i + 1; j < antecedentItems.length; j++) {
+          const ant = [antecedentItems[i], antecedentItems[j]].sort();
+          const antKey = ant.join('|');
+          const antSupport = (pairCounts[antKey] || 0) / n;
+          
+          if (antSupport < 0.02) continue;
+          
+          // Count support of ant + output
+          let ruleCount = 0;
+          transactions.forEach(trans => {
+            if (ant.every(a => trans.includes(a)) && trans.includes(outputItem)) {
+              ruleCount++;
+            }
+          });
+          
+          const support = ruleCount / n;
+          const confidence = support / antSupport;
+          const lift = confidence / outputSupport;
+          
+          if (support > 0.02 && confidence > 0.4 && lift > 1.2) {
+            rules.push({
+              antecedent: ant,
+              consequent: outputItem,
+              support,
+              confidence,
+              lift
+            });
+          }
+        }
+      }
+      
+      return rules.sort((a, b) => b.lift - a.lift).slice(0, 5);
+    }
+
+    // ============================================
+    // TRAIN ALL MODELS
+    // ============================================
+
+    function trainAllModels(claims) {
+      const features = claims.map(extractFeatures);
+      const models = [];
+      
+      OUTPUT_FIELDS.slice(0, 8).forEach(outputField => {
+        const labels = claims.map(c => c.changes[outputField.name] ? 1 : 0);
+        const positiveRate = labels.filter(l => l === 1).length / labels.length;
+        
+        if (positiveRate < 0.05) return; // Skip very rare changes
+        
+        const tree = buildTree(features, labels, 3, 30);
+        const shapValues = calculateSHAP(tree, features);
+        const topFeatures = getTopFeatures(shapValues, 4);
+        const rules = runConstrainedARM(features, labels, topFeatures, outputField.name);
+        
+        models.push({
+          outputField: outputField.name,
+          category: outputField.category,
+          changeRate: positiveRate,
+          tree,
+          shapValues,
+          topFeatures,
+          rules,
+          accuracy: calculateAccuracy(tree, features, labels)
+        });
+      });
+      
+      return models.sort((a, b) => b.changeRate - a.changeRate);
+    }
+
+    function calculateAccuracy(tree, features, labels) {
+      let correct = 0;
+      features.forEach((f, i) => {
+        let node = tree;
+        while (!node.isLeaf) {
+          node = f[node.featureIndex] <= node.threshold ? node.left : node.right;
+        }
+        if (node.prediction === labels[i]) correct++;
+      });
+      return correct / features.length;
+    }
+
+    // ============================================
+    // COMPONENTS
+    // ============================================
+
+    function PipelineOverview() {
+      return html`
+        <div class="bg-slate-800 rounded-xl p-4 mb-4">
+          <h2 class="font-semibold text-slate-300 mb-3">Approach: Multi-Tree SHAP → Constrained ARM</h2>
+          <div class="flex items-center gap-2 text-xs overflow-x-auto pb-2">
+            <div class="flex-shrink-0 bg-slate-700 rounded-lg p-3 text-center min-w-[120px]">
+              <div class="text-2xl mb-1">📄</div>
+              <div class="text-slate-400">900 Fields</div>
+              <div class="text-slate-500 text-[10px]">Raw JSON</div>
+            </div>
+            <div class="text-slate-500">→</div>
+            <div class="flex-shrink-0 bg-amber-900/30 border border-amber-700 rounded-lg p-3 text-center min-w-[120px]">
+              <div class="text-2xl mb-1">🔍</div>
+              <div class="text-amber-400">100 Inputs</div>
+              <div class="text-slate-500 text-[10px]">Most populated</div>
+            </div>
+            <div class="text-slate-500">→</div>
+            <div class="flex-shrink-0 bg-cyan-900/30 border border-cyan-700 rounded-lg p-3 text-center min-w-[120px]">
+              <div class="text-2xl mb-1">🎯</div>
+              <div class="text-cyan-400">80 Outputs</div>
+              <div class="text-slate-500 text-[10px]">Fields that change</div>
+            </div>
+            <div class="text-slate-500">→</div>
+            <div class="flex-shrink-0 bg-purple-900/30 border border-purple-700 rounded-lg p-3 text-center min-w-[120px]">
+              <div class="text-2xl mb-1">🌲×80</div>
+              <div class="text-purple-400">80 Trees</div>
+              <div class="text-slate-500 text-[10px]">One per output</div>
+            </div>
+            <div class="text-slate-500">→</div>
+            <div class="flex-shrink-0 bg-emerald-900/30 border border-emerald-700 rounded-lg p-3 text-center min-w-[120px]">
+              <div class="text-2xl mb-1">📊</div>
+              <div class="text-emerald-400">SHAP</div>
+              <div class="text-slate-500 text-[10px]">Top 4 features/tree</div>
+            </div>
+            <div class="text-slate-500">→</div>
+            <div class="flex-shrink-0 bg-rose-900/30 border border-rose-700 rounded-lg p-3 text-center min-w-[120px]">
+              <div class="text-2xl mb-1">⛏️</div>
+              <div class="text-rose-400">ARM</div>
+              <div class="text-slate-500 text-[10px]">4 inputs → 1 output</div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function ModelSelector({ models, selectedIndex, onSelect }) {
+      return html`
+        <div class="space-y-2">
+          ${models.map((model, i) => html`
+            <div 
+              key=${i}
+              class="p-3 rounded-lg cursor-pointer transition-all ${
+                selectedIndex === i 
+                  ? 'bg-slate-700 ring-2 ring-cyan-500' 
+                  : 'bg-slate-800/50 hover:bg-slate-800 border border-slate-700'
+              }"
+              onClick=${() => onSelect(i)}
+            >
+              <div class="flex items-center justify-between mb-1">
+                <span class="font-medium text-sm" style=${{ color: CATEGORY_COLORS[model.category] }}>
+                  ${model.outputField}
+                </span>
+                <span class="text-xs px-2 py-0.5 rounded bg-slate-700 text-slate-300">
+                  ${(model.changeRate * 100).toFixed(1)}% change
+                </span>
+              </div>
+              <div class="flex gap-3 text-[10px] text-slate-500">
+                <span>Acc: ${(model.accuracy * 100).toFixed(0)}%</span>
+                <span>Rules: ${model.rules.length}</span>
+              </div>
+            </div>
+          `)}
+        </div>
+      `;
+    }
+
+    function MiniTree({ tree, featureNames }) {
+      const width = 340;
+      const height = 200;
+      const nodes = [], edges = [];
+      
+      function traverse(node, x, y, xOffset) {
+        if (!node) return;
+        nodes.push({ ...node, x, y, featureName: featureNames[node.featureIndex] });
+        
+        if (!node.isLeaf) {
+          const childY = y + 55;
+          const newOffset = xOffset * 0.5;
+          if (node.left) {
+            edges.push({ x1: x, y1: y + 12, x2: x - xOffset, y2: childY - 12 });
+            traverse(node.left, x - xOffset, childY, newOffset);
+          }
+          if (node.right) {
+            edges.push({ x1: x, y1: y + 12, x2: x + xOffset, y2: childY - 12 });
+            traverse(node.right, x + xOffset, childY, newOffset);
+          }
+        }
+      }
+      
+      traverse(tree, width / 2, 25, width / 5);
+      
+      return html`
+        <svg width=${width} height=${height} class="bg-slate-900 rounded-lg">
+          ${edges.map((e, i) => html`
+            <line key=${i} x1=${e.x1} y1=${e.y1} x2=${e.x2} y2=${e.y2} stroke="#475569" stroke-width="1" />
+          `)}
+          ${nodes.map(n => html`
+            <g key=${n.id}>
+              ${n.isLeaf ? html`
+                <rect x=${n.x - 20} y=${n.y - 10} width=${40} height=${20} rx=${3}
+                  fill=${n.prediction === 1 ? '#0d9488' : '#475569'} />
+                <text x=${n.x} y=${n.y + 4} text-anchor="middle" fill="white" font-size="8">
+                  ${n.prediction === 1 ? 'CHANGE' : 'KEEP'}
+                </text>
+              ` : html`
+                <rect x=${n.x - 35} y=${n.y - 10} width=${70} height=${20} rx=${3}
+                  fill="#1e293b" stroke="#64748b" stroke-width="1" />
+                <text x=${n.x} y=${n.y + 3} text-anchor="middle" fill="#67e8f9" font-size="7">
+                  ${n.featureName}
+                </text>
+              `}
+            </g>
+          `)}
+        </svg>
+      `;
+    }
+
+    function SHAPImportance({ topFeatures }) {
+      const maxImp = Math.max(...topFeatures.map(f => f.importance));
+      
+      return html`
+        <div class="space-y-2">
+          ${topFeatures.map((f, i) => html`
+            <div key=${i} class="flex items-center gap-2">
+              <span class="w-4 text-xs text-slate-500">${i + 1}</span>
+              <span class="w-28 text-xs text-slate-300 truncate">${f.name}</span>
+              <div class="flex-1 h-4 bg-slate-700 rounded overflow-hidden">
+                <div 
+                  class="h-full bg-gradient-to-r from-cyan-600 to-cyan-400 rounded"
+                  style=${{ width: `${(f.importance / maxImp) * 100}%` }}
+                />
+              </div>
+              <span class="w-12 text-xs font-mono text-slate-400">${f.importance.toFixed(3)}</span>
+            </div>
+          `)}
+        </div>
+      `;
+    }
+
+    function ARMRules({ rules, outputName }) {
+      if (rules.length === 0) {
+        return html`<div class="text-slate-500 text-sm text-center py-4">No strong rules found</div>`;
+      }
+      
+      return html`
+        <div class="space-y-2">
+          ${rules.map((rule, i) => html`
+            <div key=${i} class="bg-slate-900 rounded-lg p-3 border border-slate-700">
+              <div class="flex items-center gap-2 flex-wrap mb-2">
+                <span class="text-slate-500 text-xs">#${i + 1}</span>
+                ${rule.antecedent.map((item, j) => html`
+                  <span key=${j} class="px-2 py-0.5 rounded text-xs bg-cyan-900/50 text-cyan-300">
+                    ${item}
+                  </span>
+                `)}
+                <span class="text-amber-400">→</span>
+                <span class="px-2 py-0.5 rounded text-xs bg-emerald-900/50 text-emerald-300">
+                  ${rule.consequent}
+                </span>
+              </div>
+              <div class="flex gap-4 text-[10px] text-slate-500">
+                <span>Supp: ${(rule.support * 100).toFixed(1)}%</span>
+                <span>Conf: ${(rule.confidence * 100).toFixed(0)}%</span>
+                <span class="text-amber-400">Lift: ${rule.lift.toFixed(2)}</span>
+              </div>
+            </div>
+          `)}
+        </div>
+      `;
+    }
+
+    function ConstraintComparison() {
+      return html`
+        <div class="bg-slate-800 rounded-xl p-4">
+          <h3 class="font-semibold text-slate-300 mb-3 text-sm">Why This Works: Constraint Reduction</h3>
+          <div class="grid grid-cols-2 gap-4">
+            <div class="bg-red-900/20 border border-red-800 rounded-lg p-3">
+              <div class="text-red-400 font-medium text-sm mb-2">❌ Direct ARM on 900 Fields</div>
+              <div class="text-xs text-slate-400 space-y-1">
+                <div>• 2^900 possible itemsets</div>
+                <div>• Millions of spurious rules</div>
+                <div>• No way to rank importance</div>
+                <div>• Computationally intractable</div>
+              </div>
+            </div>
+            <div class="bg-emerald-900/20 border border-emerald-800 rounded-lg p-3">
+              <div class="text-emerald-400 font-medium text-sm mb-2">✓ SHAP-Constrained ARM</div>
+              <div class="text-xs text-slate-400 space-y-1">
+                <div>• 2^4 = 16 itemsets per output</div>
+                <div>• ~5 high-quality rules</div>
+                <div>• SHAP validates importance</div>
+                <div>• Runs in milliseconds</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // ============================================
+    // MAIN APP
+    // ============================================
+
+    function App() {
+      const [selectedModelIndex, setSelectedModelIndex] = useState(0);
+      const [dataKey, setDataKey] = useState(0);
+      
+      const { claims, models } = useMemo(() => {
+        const claims = generateDataset(1000);
+        const models = trainAllModels(claims);
+        return { claims, models };
+      }, [dataKey]);
+      
+      const selectedModel = models[selectedModelIndex];
+      
+      if (!selectedModel) {
+        return html`<div class="min-h-screen bg-slate-900 text-white flex items-center justify-center">
+          <div class="text-center">
+            <div class="text-2xl mb-2">⏳</div>
+            <div class="text-slate-400">Training models...</div>
+          </div>
+        </div>`;
+      }
+      
+      return html`
+        <div class="min-h-screen bg-slate-900 text-white p-4">
+          <div class="max-w-7xl mx-auto">
+            <!-- Header -->
+            <div class="text-center mb-4">
+              <h1 class="text-2xl font-bold mb-1">Field Change Predictor</h1>
+              <p class="text-slate-400 text-sm">
+                Multi-Tree SHAP + Constrained Association Rule Mining
+              </p>
+            </div>
+            
+            <!-- Pipeline Overview -->
+            <${PipelineOverview} />
+            
+            <!-- Stats -->
+            <div class="flex items-center justify-center gap-6 mb-4 text-sm">
+              <div class="flex items-center gap-2">
+                <span class="text-slate-500">Claims:</span>
+                <span class="font-mono text-white">${claims.length}</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <span class="text-slate-500">Input Features:</span>
+                <span class="font-mono text-amber-400">${FEATURE_NAMES.length}</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <span class="text-slate-500">Output Models:</span>
+                <span class="font-mono text-cyan-400">${models.length}</span>
+              </div>
+              <button
+                onClick=${() => { setDataKey(k => k + 1); setSelectedModelIndex(0); }}
+                class="px-3 py-1 bg-slate-700 hover:bg-slate-600 rounded text-xs"
+              >
+                Regenerate
+              </button>
+            </div>
+            
+            <div class="grid lg:grid-cols-12 gap-4">
+              <!-- Left: Model Selector -->
+              <div class="lg:col-span-3">
+                <div class="bg-slate-800 rounded-xl p-4">
+                  <h2 class="font-semibold text-slate-300 mb-1 text-sm">Output Field Models</h2>
+                  <p class="text-[10px] text-slate-500 mb-3">One tree per field that changes</p>
+                  <${ModelSelector} 
+                    models=${models}
+                    selectedIndex=${selectedModelIndex}
+                    onSelect=${setSelectedModelIndex}
+                  />
+                </div>
+              </div>
+              
+              <!-- Center: Selected Model Details -->
+              <div class="lg:col-span-5 space-y-4">
+                <div class="bg-slate-800 rounded-xl p-4">
+                  <div class="flex items-center justify-between mb-3">
+                    <h2 class="font-semibold text-slate-300">
+                      Predicting: <span style=${{ color: CATEGORY_COLORS[selectedModel.category] }}>${selectedModel.outputField}</span> changes
+                    </h2>
+                    <span class="text-xs text-slate-500">
+                      Accuracy: ${(selectedModel.accuracy * 100).toFixed(1)}%
+                    </span>
+                  </div>
+                  <${MiniTree} tree=${selectedModel.tree} featureNames=${FEATURE_NAMES} />
+                </div>
+                
+                <div class="bg-slate-800 rounded-xl p-4">
+                  <h3 class="font-semibold text-slate-300 mb-3 text-sm">
+                    Top 4 Predictive Features (SHAP)
+                  </h3>
+                  <${SHAPImportance} topFeatures=${selectedModel.topFeatures} />
+                  <div class="mt-3 p-2 bg-slate-900 rounded text-xs text-slate-500">
+                    These ${selectedModel.topFeatures.length} features explain most of the variance in whether 
+                    <span class="text-cyan-400 mx-1">${selectedModel.outputField}</span> 
+                    changes on resubmission.
+                  </div>
+                </div>
+              </div>
+              
+              <!-- Right: Constrained ARM -->
+              <div class="lg:col-span-4 space-y-4">
+                <div class="bg-slate-800 rounded-xl p-4">
+                  <h2 class="font-semibold text-slate-300 mb-1 text-sm">Constrained ARM Rules</h2>
+                  <p class="text-[10px] text-slate-500 mb-3">
+                    Only ${selectedModel.topFeatures.length} inputs → 1 output
+                  </p>
+                  <${ARMRules} 
+                    rules=${selectedModel.rules}
+                    outputName=${selectedModel.outputField}
+                  />
+                </div>
+                
+                <${ConstraintComparison} />
+              </div>
+            </div>
+            
+            <!-- Interpretation Panel -->
+            ${selectedModel.rules.length > 0 && html`
+              <div class="mt-4 bg-amber-900/20 border border-amber-700 rounded-xl p-4">
+                <h3 class="font-semibold text-amber-400 mb-2 text-sm">Interpretation</h3>
+                <div class="text-sm text-slate-300">
+                  <p class="mb-2">
+                    When predicting whether <span class="text-cyan-400 font-medium">${selectedModel.outputField}</span> will change:
+                  </p>
+                  <ul class="space-y-1 text-xs">
+                    ${selectedModel.rules.slice(0, 3).map((rule, i) => html`
+                      <li key=${i} class="flex items-start gap-2">
+                        <span class="text-amber-400">•</span>
+                        <span>
+                          Claims with <span class="text-cyan-300">${rule.antecedent.join(' AND ')}</span> 
+                          have a <span class="text-emerald-400">${(rule.confidence * 100).toFixed(0)}%</span> chance
+                          of needing this field corrected
+                          (${rule.lift.toFixed(1)}x more likely than average)
+                        </span>
+                      </li>
+                    `)}
+                  </ul>
+                </div>
+              </div>
+            `}
+            
+            <!-- Footer -->
+            <div class="mt-4 bg-slate-800 rounded-xl p-4 text-xs text-slate-400">
+              <h3 class="font-semibold text-slate-300 mb-2">Summary</h3>
+              <p>
+                Instead of running ARM on 900 fields (intractable), we train 80 focused decision trees — 
+                one per field that commonly changes on resubmission. SHAP identifies the top 4 predictive 
+                inputs for each tree. Then we run ARM on just those 4 inputs + 1 output, producing 
+                interpretable rules that explain when each field needs correction.
+              </p>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    render(html`<${App} />`, document.getElementById('app'));
+  </script>
+</body>
+</html>

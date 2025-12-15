@@ -1,0 +1,888 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>The Journey: Taming ARM Complexity Through Data Engineering</title>
+  <script src="https://unpkg.com/preact@10.19.3/dist/preact.umd.js"></script>
+  <script src="https://unpkg.com/preact@10.19.3/hooks/dist/hooks.umd.js"></script>
+  <script src="https://unpkg.com/htm@3.1.1/dist/htm.umd.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-900">
+  <div id="app"></div>
+  <script>
+    const { h, render } = preact;
+    const { useState, useMemo } = preactHooks;
+    const html = htm.bind(h);
+
+    // ============================================
+    // JOURNEY STAGES DATA
+    // ============================================
+
+    const STAGES = [
+      {
+        id: 1,
+        title: "The Starting Point",
+        subtitle: "Raw SQL exports with nested JSON",
+        color: "#ef4444",
+        icon: "😰",
+        metrics: {
+          claims: "10M",
+          fields: 900,
+          dataSize: "35 GB",
+          format: "CSV + nested JSON",
+          storage: "SQL DB → CSV",
+          processing: "Pandas (single-threaded)",
+          queryTime: "Hours",
+          armFeasible: false,
+        },
+        pain: [
+          "Each claim has 900 fields buried in nested JSON",
+          "35GB CSV file doesn't fit in memory",
+          "Pandas chokes on nested structures",
+          "Even parallel processing is slow",
+          "Can't iterate quickly on analysis"
+        ],
+        complexity: {
+          dataAccess: "O(n) full scan per query",
+          memoryUsage: ">> RAM available",
+          armItemsets: "900 fields × unknown values = 💀",
+          totalTime: "Hours to days"
+        },
+        visualization: {
+          type: "blob",
+          size: 100,
+          chaos: 100
+        }
+      },
+      {
+        id: 2,
+        title: "Discovery: Polars + Parquet",
+        subtitle: "Columnar format awakening",
+        color: "#f59e0b",
+        icon: "🔧",
+        metrics: {
+          claims: "10M",
+          fields: 900,
+          dataSize: "~8 GB",
+          format: "Parquet (columnar)",
+          storage: "Parquet files",
+          processing: "Polars (vectorized)",
+          queryTime: "Minutes",
+          armFeasible: false,
+        },
+        pain: [
+          "Still 10M claims to process",
+          "900 fields still too many for ARM",
+          "Need to identify which claims to focus on",
+          "Nested arrays still problematic"
+        ],
+        improvement: [
+          "4x compression (35GB → ~8GB)",
+          "Columnar = only read columns you need",
+          "Polars is 10-100x faster than Pandas",
+          "Can actually iterate on the data now"
+        ],
+        complexity: {
+          dataAccess: "O(n) but vectorized",
+          memoryUsage: "Fits in RAM (lazy eval)",
+          armItemsets: "Still 900 fields = not feasible",
+          totalTime: "Minutes per query"
+        },
+        visualization: {
+          type: "blob",
+          size: 85,
+          chaos: 70
+        }
+      },
+      {
+        id: 3,
+        title: "Finding Signal: Claim Pairs",
+        subtitle: "Denied → Approved = learning opportunity",
+        color: "#eab308",
+        icon: "🎯",
+        metrics: {
+          claims: "420k pairs",
+          fields: 900,
+          dataSize: "~1.5 GB",
+          format: "Parquet",
+          storage: "Parquet files",
+          processing: "Polars + DuckDB",
+          queryTime: "Seconds",
+          armFeasible: false,
+        },
+        insight: [
+          "Only care about claims that were denied then approved",
+          "These pairs encode 'what needed to change'",
+          "420k pairs out of 10M claims = 96% reduction",
+          "Much more tractable dataset"
+        ],
+        complexity: {
+          dataAccess: "O(n) on 420k, not 10M",
+          memoryUsage: "Comfortable",
+          armItemsets: "Still 900 fields though",
+          totalTime: "Seconds to minutes"
+        },
+        visualization: {
+          type: "blob",
+          size: 60,
+          chaos: 60
+        }
+      },
+      {
+        id: 4,
+        title: "DuckDB Enters the Chat",
+        subtitle: "SQL on Parquet = superpowers",
+        color: "#84cc16",
+        icon: "🦆",
+        metrics: {
+          claims: "420k pairs",
+          fields: 900,
+          dataSize: "~1.5 GB",
+          format: "Parquet",
+          storage: "DuckDB in-process",
+          processing: "DuckDB SQL",
+          queryTime: "< 1 second",
+          armFeasible: "Getting closer",
+        },
+        improvement: [
+          "DuckDB reads Parquet natively",
+          "SQL interface for complex aggregations",
+          "Vectorized execution engine",
+          "Can run analytical queries instantly"
+        ],
+        unlocked: [
+          "Fast enough to explore interactively",
+          "Can now study field populations",
+          "Can study which fields change most",
+          "Data-driven feature selection becomes possible"
+        ],
+        complexity: {
+          dataAccess: "O(n) vectorized + columnar",
+          memoryUsage: "Optimized by DuckDB",
+          armItemsets: "Can start studying this now",
+          totalTime: "Sub-second queries"
+        },
+        visualization: {
+          type: "blob",
+          size: 50,
+          chaos: 40
+        }
+      },
+      {
+        id: 5,
+        title: "Field Population Study",
+        subtitle: "Not all 900 fields matter",
+        color: "#22c55e",
+        icon: "📊",
+        metrics: {
+          claims: "420k pairs",
+          fields: "100 input / 80 output",
+          dataSize: "~400 MB",
+          format: "Parquet (selected cols)",
+          storage: "DuckDB",
+          processing: "DuckDB SQL",
+          queryTime: "< 500ms",
+          armFeasible: "Almost there",
+        },
+        insight: [
+          "Most fields are NULL or rarely populated",
+          "Top 100 fields cover 95%+ of populated data",
+          "80 fields actually change on resubmission",
+          "Average ~70 distinct values per field captures 95% of data"
+        ],
+        reduction: {
+          fields: "900 → 180 (100 in + 80 out)",
+          values: "Unknown → ~70 per field",
+          armSpace: "From astronomical to manageable"
+        },
+        complexity: {
+          dataAccess: "Only 180 columns",
+          memoryUsage: "~400MB",
+          armItemsets: "100×70 inputs + 80 outputs",
+          totalTime: "Sub-second"
+        },
+        visualization: {
+          type: "blob",
+          size: 35,
+          chaos: 25
+        }
+      },
+      {
+        id: 6,
+        title: "Flatten the Last Array",
+        subtitle: "serviceLines[] → multiple rows",
+        color: "#06b6d4",
+        icon: "📋",
+        metrics: {
+          claims: "420k × 3 = 1.26M rows",
+          fields: "180 columns",
+          dataSize: "~500 MB",
+          format: "Parquet (wide table)",
+          storage: "DuckDB",
+          processing: "DuckDB SQL",
+          queryTime: "~200ms",
+          armFeasible: true,
+        },
+        insight: [
+          "serviceLines was the only remaining array",
+          "Average 3 service lines per claim",
+          "Unnest into rows = pure columnar data",
+          "No more nested structures anywhere"
+        ],
+        result: [
+          "1.26M rows × 180 columns",
+          "Fully columnar, fully queryable",
+          "ARM = GROUP BY + AVG()",
+          "Victory!"
+        ],
+        complexity: {
+          dataAccess: "Pure columnar scan",
+          memoryUsage: "~500MB",
+          armItemsets: "Just SQL aggregation",
+          totalTime: "~200ms for full ARM"
+        },
+        visualization: {
+          type: "grid",
+          size: 20,
+          chaos: 5
+        }
+      },
+      {
+        id: 7,
+        title: "SQL-Based ARM",
+        subtitle: "GROUP BY is all you need",
+        color: "#8b5cf6",
+        icon: "🏆",
+        metrics: {
+          claims: "1.26M rows",
+          fields: "180 columns",
+          dataSize: "~500 MB",
+          format: "Wide columnar table",
+          storage: "DuckDB",
+          processing: "SQL GROUP BY",
+          queryTime: "~200ms",
+          armFeasible: true,
+        },
+        victory: [
+          "ARM reduced to: GROUP BY input_col, AVG(output_changed)",
+          "Lift = confidence / baseline",
+          "No itemset generation needed",
+          "Interactive exploration possible",
+          "Can iterate on rule discovery in real-time"
+        ],
+        complexity: {
+          dataAccess: "Single vectorized scan",
+          memoryUsage: "~500MB peak",
+          armItemsets: "N/A - just aggregation",
+          totalTime: "200ms per query"
+        },
+        visualization: {
+          type: "grid",
+          size: 15,
+          chaos: 0
+        }
+      }
+    ];
+
+    // ============================================
+    // COMPONENTS
+    // ============================================
+
+    function ComplexityBlob({ size, chaos, color }) {
+      const points = [];
+      const numPoints = 12;
+      const baseRadius = size * 1.5;
+      
+      for (let i = 0; i < numPoints; i++) {
+        const angle = (i / numPoints) * Math.PI * 2;
+        const randomOffset = (Math.random() - 0.5) * chaos * 0.5;
+        const r = baseRadius + randomOffset;
+        points.push({
+          x: 100 + Math.cos(angle) * r,
+          y: 80 + Math.sin(angle) * r
+        });
+      }
+      
+      const pathData = points.map((p, i) => 
+        (i === 0 ? 'M' : 'L') + `${p.x},${p.y}`
+      ).join(' ') + ' Z';
+      
+      return html`
+        <svg width="200" height="160" class="mx-auto">
+          <defs>
+            <filter id="glow-${color.replace('#', '')}">
+              <feGaussianBlur stdDeviation="3" result="coloredBlur"/>
+              <feMerge>
+                <feMergeNode in="coloredBlur"/>
+                <feMergeNode in="SourceGraphic"/>
+              </feMerge>
+            </filter>
+          </defs>
+          <path 
+            d=${pathData} 
+            fill=${color}22
+            stroke=${color}
+            stroke-width="2"
+            filter="url(#glow-${color.replace('#', '')})"
+          />
+          ${chaos > 30 && Array.from({length: Math.floor(chaos / 10)}).map((_, i) => html`
+            <circle 
+              key=${i}
+              cx=${80 + Math.random() * 40}
+              cy=${60 + Math.random() * 40}
+              r=${2 + Math.random() * 3}
+              fill=${color}
+              opacity=${0.3 + Math.random() * 0.4}
+            />
+          `)}
+        </svg>
+      `;
+    }
+
+    function ComplexityGrid({ size, color }) {
+      const gridSize = Math.max(4, Math.floor(20 - size));
+      const cellSize = 150 / gridSize;
+      
+      return html`
+        <svg width="200" height="160" class="mx-auto">
+          <g transform="translate(25, 5)">
+            ${Array.from({length: gridSize}).map((_, row) =>
+              Array.from({length: gridSize}).map((_, col) => html`
+                <rect
+                  key="${row}-${col}"
+                  x=${col * cellSize}
+                  y=${row * cellSize}
+                  width=${cellSize - 2}
+                  height=${cellSize - 2}
+                  fill=${color}
+                  opacity=${0.3 + (row + col) / (gridSize * 2) * 0.5}
+                  rx="2"
+                />
+              `)
+            )}
+          </g>
+        </svg>
+      `;
+    }
+
+    function MetricCard({ label, value, color, small = false }) {
+      return html`
+        <div class="flex justify-between items-center ${small ? 'text-xs' : 'text-sm'}">
+          <span class="text-slate-500">${label}</span>
+          <span class="font-mono ${color || 'text-white'}">${value}</span>
+        </div>
+      `;
+    }
+
+    function StageCard({ stage, isActive, onClick }) {
+      return html`
+        <div 
+          class="p-3 rounded-lg cursor-pointer transition-all border-2 ${
+            isActive 
+              ? 'bg-slate-700 border-opacity-100' 
+              : 'bg-slate-800/50 border-opacity-30 hover:bg-slate-800'
+          }"
+          style=${{ borderColor: stage.color }}
+          onClick=${onClick}
+        >
+          <div class="flex items-center gap-2 mb-1">
+            <span class="text-xl">${stage.icon}</span>
+            <span class="font-semibold text-sm" style=${{ color: stage.color }}>${stage.title}</span>
+          </div>
+          <div class="text-[10px] text-slate-500">${stage.subtitle}</div>
+        </div>
+      `;
+    }
+
+    function ComplexityChart({ stages, activeStage }) {
+      const width = 600;
+      const height = 200;
+      const padding = { top: 20, right: 30, bottom: 40, left: 50 };
+      
+      const chartWidth = width - padding.left - padding.right;
+      const chartHeight = height - padding.top - padding.bottom;
+      
+      // Complexity scores (exponential scale visualization)
+      const complexityScores = [
+        { stage: 1, score: 100, label: "Hours-Days" },
+        { stage: 2, score: 70, label: "Minutes" },
+        { stage: 3, score: 45, label: "Minutes" },
+        { stage: 4, score: 25, label: "Seconds" },
+        { stage: 5, score: 15, label: "<500ms" },
+        { stage: 6, score: 8, label: "~200ms" },
+        { stage: 7, score: 5, label: "~200ms" },
+      ];
+      
+      const xScale = (i) => padding.left + (i / (complexityScores.length - 1)) * chartWidth;
+      const yScale = (score) => padding.top + (1 - score / 100) * chartHeight;
+      
+      const pathData = complexityScores.map((d, i) => 
+        (i === 0 ? 'M' : 'L') + `${xScale(i)},${yScale(d.score)}`
+      ).join(' ');
+      
+      const areaPath = pathData + 
+        ` L${xScale(complexityScores.length - 1)},${height - padding.bottom}` +
+        ` L${padding.left},${height - padding.bottom} Z`;
+      
+      return html`
+        <svg width=${width} height=${height} class="bg-slate-900 rounded-lg">
+          <defs>
+            <linearGradient id="areaGradient" x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stop-color="#ef4444" stop-opacity="0.3"/>
+              <stop offset="100%" stop-color="#8b5cf6" stop-opacity="0.1"/>
+            </linearGradient>
+          </defs>
+          
+          <!-- Grid lines -->
+          ${[0, 25, 50, 75, 100].map(v => html`
+            <line 
+              key=${v}
+              x1=${padding.left} 
+              y1=${yScale(v)} 
+              x2=${width - padding.right} 
+              y2=${yScale(v)}
+              stroke="#334155"
+              stroke-dasharray="4"
+            />
+          `)}
+          
+          <!-- Area fill -->
+          <path d=${areaPath} fill="url(#areaGradient)" />
+          
+          <!-- Line -->
+          <path d=${pathData} fill="none" stroke="#94a3b8" stroke-width="2" />
+          
+          <!-- Points -->
+          ${complexityScores.map((d, i) => html`
+            <g key=${i}>
+              <circle 
+                cx=${xScale(i)} 
+                cy=${yScale(d.score)}
+                r=${activeStage === d.stage ? 8 : 5}
+                fill=${stages[i].color}
+                stroke=${activeStage === d.stage ? 'white' : 'none'}
+                stroke-width="2"
+              />
+              <text 
+                x=${xScale(i)} 
+                y=${height - 10}
+                text-anchor="middle"
+                fill=${activeStage === d.stage ? 'white' : '#64748b'}
+                font-size="10"
+              >
+                ${d.stage}
+              </text>
+            </g>
+          `)}
+          
+          <!-- Y axis label -->
+          <text 
+            x="15" 
+            y=${height / 2}
+            transform="rotate(-90, 15, ${height / 2})"
+            text-anchor="middle"
+            fill="#64748b"
+            font-size="10"
+          >
+            Complexity / Time
+          </text>
+          
+          <!-- X axis label -->
+          <text 
+            x=${width / 2} 
+            y=${height - 2}
+            text-anchor="middle"
+            fill="#64748b"
+            font-size="10"
+          >
+            Stage
+          </text>
+        </svg>
+      `;
+    }
+
+    function DataReductionChart({ stages, activeStage }) {
+      const width = 600;
+      const height = 150;
+      
+      const metrics = [
+        { stage: 1, rows: 10000000, cols: 900, label: "10M × 900" },
+        { stage: 2, rows: 10000000, cols: 900, label: "10M × 900" },
+        { stage: 3, rows: 420000, cols: 900, label: "420k × 900" },
+        { stage: 4, rows: 420000, cols: 900, label: "420k × 900" },
+        { stage: 5, rows: 420000, cols: 180, label: "420k × 180" },
+        { stage: 6, rows: 1260000, cols: 180, label: "1.26M × 180" },
+        { stage: 7, rows: 1260000, cols: 180, label: "1.26M × 180" },
+      ];
+      
+      const maxCells = 10000000 * 900;
+      
+      return html`
+        <div class="bg-slate-900 rounded-lg p-4">
+          <div class="text-xs text-slate-500 mb-2">Data Matrix Size (rows × columns)</div>
+          <div class="flex items-end gap-2 h-24">
+            ${metrics.map((m, i) => {
+              const cells = m.rows * m.cols;
+              const heightPct = Math.max(5, Math.log10(cells) / Math.log10(maxCells) * 100);
+              const isActive = activeStage === m.stage;
+              
+              return html`
+                <div key=${i} class="flex-1 flex flex-col items-center">
+                  <div 
+                    class="w-full rounded-t transition-all ${isActive ? 'ring-2 ring-white' : ''}"
+                    style=${{
+                      height: `${heightPct}%`,
+                      backgroundColor: stages[i].color,
+                      opacity: isActive ? 1 : 0.5
+                    }}
+                  />
+                  <div class="text-[8px] text-slate-500 mt-1 text-center">${m.label}</div>
+                </div>
+              `;
+            })}
+          </div>
+        </div>
+      `;
+    }
+
+    function TechStackTimeline({ activeStage }) {
+      const stack = [
+        { stage: 1, tech: ["SQL DB", "CSV", "Pandas"], bad: true },
+        { stage: 2, tech: ["Parquet", "Polars"], good: true },
+        { stage: 3, tech: ["Parquet", "Polars"], good: true },
+        { stage: 4, tech: ["Parquet", "DuckDB"], great: true },
+        { stage: 5, tech: ["Parquet", "DuckDB"], great: true },
+        { stage: 6, tech: ["Wide Table", "DuckDB"], great: true },
+        { stage: 7, tech: ["DuckDB", "SQL ARM"], victory: true },
+      ];
+      
+      const current = stack[activeStage - 1];
+      
+      return html`
+        <div class="bg-slate-800 rounded-lg p-3">
+          <div class="text-xs text-slate-500 mb-2">Tech Stack</div>
+          <div class="flex gap-2 flex-wrap">
+            ${current.tech.map((t, i) => html`
+              <span 
+                key=${i}
+                class="px-2 py-1 rounded text-xs font-medium ${
+                  current.victory ? 'bg-purple-900/50 text-purple-300' :
+                  current.great ? 'bg-emerald-900/50 text-emerald-300' :
+                  current.good ? 'bg-amber-900/50 text-amber-300' :
+                  'bg-red-900/50 text-red-300'
+                }"
+              >
+                ${t}
+              </span>
+            `)}
+          </div>
+        </div>
+      `;
+    }
+
+    function StageDetail({ stage }) {
+      return html`
+        <div class="space-y-4">
+          <!-- Header -->
+          <div class="flex items-center gap-3">
+            <span class="text-4xl">${stage.icon}</span>
+            <div>
+              <h2 class="text-xl font-bold" style=${{ color: stage.color }}>${stage.title}</h2>
+              <p class="text-slate-400 text-sm">${stage.subtitle}</p>
+            </div>
+          </div>
+          
+          <!-- Metrics -->
+          <div class="bg-slate-800 rounded-lg p-4">
+            <h3 class="text-sm font-semibold text-slate-300 mb-3">Metrics</h3>
+            <div class="grid grid-cols-2 gap-x-6 gap-y-2">
+              <${MetricCard} label="Claims/Rows" value=${stage.metrics.claims} />
+              <${MetricCard} label="Fields/Cols" value=${stage.metrics.fields} />
+              <${MetricCard} label="Data Size" value=${stage.metrics.dataSize} />
+              <${MetricCard} label="Format" value=${stage.metrics.format} />
+              <${MetricCard} label="Processing" value=${stage.metrics.processing} />
+              <${MetricCard} label="Query Time" value=${stage.metrics.queryTime} color=${
+                stage.metrics.queryTime.includes('Hour') ? 'text-red-400' :
+                stage.metrics.queryTime.includes('Minute') ? 'text-amber-400' :
+                stage.metrics.queryTime.includes('Second') ? 'text-yellow-400' :
+                'text-emerald-400'
+              } />
+            </div>
+            <div class="mt-3 pt-3 border-t border-slate-700">
+              <${MetricCard} 
+                label="ARM Feasible?" 
+                value=${stage.metrics.armFeasible === true ? '✅ Yes!' : stage.metrics.armFeasible === false ? '❌ No' : '🤔 ' + stage.metrics.armFeasible}
+                color=${stage.metrics.armFeasible === true ? 'text-emerald-400' : stage.metrics.armFeasible === false ? 'text-red-400' : 'text-amber-400'}
+              />
+            </div>
+          </div>
+          
+          <!-- Complexity -->
+          <div class="bg-slate-800 rounded-lg p-4">
+            <h3 class="text-sm font-semibold text-slate-300 mb-3">Complexity</h3>
+            <div class="space-y-2 text-xs">
+              <div class="flex justify-between">
+                <span class="text-slate-500">Data Access</span>
+                <span class="text-slate-300 font-mono">${stage.complexity.dataAccess}</span>
+              </div>
+              <div class="flex justify-between">
+                <span class="text-slate-500">Memory Usage</span>
+                <span class="text-slate-300 font-mono">${stage.complexity.memoryUsage}</span>
+              </div>
+              <div class="flex justify-between">
+                <span class="text-slate-500">ARM Itemsets</span>
+                <span class="text-slate-300 font-mono">${stage.complexity.armItemsets}</span>
+              </div>
+              <div class="flex justify-between">
+                <span class="text-slate-500">Total Time</span>
+                <span class="font-mono" style=${{ color: stage.color }}>${stage.complexity.totalTime}</span>
+              </div>
+            </div>
+          </div>
+          
+          <!-- Pain/Improvements/Insights -->
+          ${stage.pain && html`
+            <div class="bg-red-900/20 border border-red-800 rounded-lg p-4">
+              <h3 class="text-sm font-semibold text-red-400 mb-2">Pain Points</h3>
+              <ul class="text-xs text-slate-400 space-y-1">
+                ${stage.pain.map((p, i) => html`<li key=${i}>• ${p}</li>`)}
+              </ul>
+            </div>
+          `}
+          
+          ${stage.improvement && html`
+            <div class="bg-emerald-900/20 border border-emerald-800 rounded-lg p-4">
+              <h3 class="text-sm font-semibold text-emerald-400 mb-2">Improvements</h3>
+              <ul class="text-xs text-slate-400 space-y-1">
+                ${stage.improvement.map((p, i) => html`<li key=${i}>• ${p}</li>`)}
+              </ul>
+            </div>
+          `}
+          
+          ${stage.insight && html`
+            <div class="bg-amber-900/20 border border-amber-800 rounded-lg p-4">
+              <h3 class="text-sm font-semibold text-amber-400 mb-2">Key Insight</h3>
+              <ul class="text-xs text-slate-400 space-y-1">
+                ${stage.insight.map((p, i) => html`<li key=${i}>• ${p}</li>`)}
+              </ul>
+            </div>
+          `}
+          
+          ${stage.unlocked && html`
+            <div class="bg-cyan-900/20 border border-cyan-800 rounded-lg p-4">
+              <h3 class="text-sm font-semibold text-cyan-400 mb-2">Unlocked</h3>
+              <ul class="text-xs text-slate-400 space-y-1">
+                ${stage.unlocked.map((p, i) => html`<li key=${i}>• ${p}</li>`)}
+              </ul>
+            </div>
+          `}
+          
+          ${stage.result && html`
+            <div class="bg-cyan-900/20 border border-cyan-800 rounded-lg p-4">
+              <h3 class="text-sm font-semibold text-cyan-400 mb-2">Result</h3>
+              <ul class="text-xs text-slate-400 space-y-1">
+                ${stage.result.map((p, i) => html`<li key=${i}>• ${p}</li>`)}
+              </ul>
+            </div>
+          `}
+          
+          ${stage.victory && html`
+            <div class="bg-purple-900/20 border border-purple-800 rounded-lg p-4">
+              <h3 class="text-sm font-semibold text-purple-400 mb-2">🏆 Victory</h3>
+              <ul class="text-xs text-slate-400 space-y-1">
+                ${stage.victory.map((p, i) => html`<li key=${i}>• ${p}</li>`)}
+              </ul>
+            </div>
+          `}
+          
+          ${stage.reduction && html`
+            <div class="bg-slate-800 rounded-lg p-4">
+              <h3 class="text-sm font-semibold text-slate-300 mb-2">Reduction</h3>
+              <div class="space-y-1 text-xs">
+                ${Object.entries(stage.reduction).map(([k, v]) => html`
+                  <div key=${k} class="flex justify-between">
+                    <span class="text-slate-500">${k}</span>
+                    <span class="text-emerald-400 font-mono">${v}</span>
+                  </div>
+                `)}
+              </div>
+            </div>
+          `}
+        </div>
+      `;
+    }
+
+    function ComplexityVisualization({ stage }) {
+      return html`
+        <div class="bg-slate-800 rounded-lg p-4">
+          <h3 class="text-sm font-semibold text-slate-300 mb-2 text-center">Problem Shape</h3>
+          ${stage.visualization.type === 'blob' 
+            ? html`<${ComplexityBlob} size=${stage.visualization.size} chaos=${stage.visualization.chaos} color=${stage.color} />`
+            : html`<${ComplexityGrid} size=${stage.visualization.size} color=${stage.color} />`
+          }
+          <div class="text-center text-xs text-slate-500 mt-2">
+            ${stage.visualization.type === 'blob' 
+              ? `Chaos: ${stage.visualization.chaos}% | Size: ${stage.visualization.size}%`
+              : 'Clean, structured, queryable'
+            }
+          </div>
+        </div>
+      `;
+    }
+
+    // ============================================
+    // MAIN APP
+    // ============================================
+
+    function App() {
+      const [activeStage, setActiveStage] = useState(1);
+      const stage = STAGES[activeStage - 1];
+      
+      return html`
+        <div class="min-h-screen bg-slate-900 text-white p-4">
+          <div class="max-w-7xl mx-auto">
+            <!-- Header -->
+            <div class="text-center mb-6">
+              <h1 class="text-2xl font-bold mb-1">The Journey: Taming ARM Complexity</h1>
+              <p class="text-slate-400 text-sm">
+                How data engineering turned an intractable problem into a 200ms query
+              </p>
+            </div>
+            
+            <!-- Complexity Chart -->
+            <div class="bg-slate-800 rounded-xl p-4 mb-4">
+              <${ComplexityChart} stages=${STAGES} activeStage=${activeStage} />
+            </div>
+            
+            <!-- Data Reduction Chart -->
+            <div class="mb-4">
+              <${DataReductionChart} stages=${STAGES} activeStage=${activeStage} />
+            </div>
+            
+            <!-- Stage Selector -->
+            <div class="grid grid-cols-7 gap-2 mb-4">
+              ${STAGES.map(s => html`
+                <${StageCard} 
+                  key=${s.id}
+                  stage=${s}
+                  isActive=${activeStage === s.id}
+                  onClick=${() => setActiveStage(s.id)}
+                />
+              `)}
+            </div>
+            
+            <!-- Main Content -->
+            <div class="grid lg:grid-cols-3 gap-4">
+              <!-- Left: Stage Details -->
+              <div class="lg:col-span-2">
+                <${StageDetail} stage=${stage} />
+              </div>
+              
+              <!-- Right: Visualizations -->
+              <div class="space-y-4">
+                <${ComplexityVisualization} stage=${stage} />
+                <${TechStackTimeline} activeStage=${activeStage} />
+                
+                <!-- Navigation -->
+                <div class="flex gap-2">
+                  <button
+                    onClick=${() => setActiveStage(Math.max(1, activeStage - 1))}
+                    disabled=${activeStage === 1}
+                    class="flex-1 py-2 px-4 rounded-lg text-sm font-medium transition-colors ${
+                      activeStage === 1 
+                        ? 'bg-slate-700 text-slate-500 cursor-not-allowed' 
+                        : 'bg-slate-700 hover:bg-slate-600 text-white'
+                    }"
+                  >
+                    ← Previous
+                  </button>
+                  <button
+                    onClick=${() => setActiveStage(Math.min(7, activeStage + 1))}
+                    disabled=${activeStage === 7}
+                    class="flex-1 py-2 px-4 rounded-lg text-sm font-medium transition-colors ${
+                      activeStage === 7 
+                        ? 'bg-slate-700 text-slate-500 cursor-not-allowed' 
+                        : 'bg-slate-700 hover:bg-slate-600 text-white'
+                    }"
+                  >
+                    Next →
+                  </button>
+                </div>
+                
+                <!-- Summary Stats -->
+                <div class="bg-slate-800 rounded-lg p-4">
+                  <h3 class="text-sm font-semibold text-slate-300 mb-2">Total Improvement</h3>
+                  <div class="space-y-2 text-xs">
+                    <div class="flex justify-between">
+                      <span class="text-slate-500">Query Time</span>
+                      <span class="text-emerald-400">Hours → 200ms</span>
+                    </div>
+                    <div class="flex justify-between">
+                      <span class="text-slate-500">Data Size</span>
+                      <span class="text-emerald-400">35GB → 500MB</span>
+                    </div>
+                    <div class="flex justify-between">
+                      <span class="text-slate-500">Useful Rows</span>
+                      <span class="text-emerald-400">10M → 1.26M</span>
+                    </div>
+                    <div class="flex justify-between">
+                      <span class="text-slate-500">Fields</span>
+                      <span class="text-emerald-400">900 → 180</span>
+                    </div>
+                    <div class="flex justify-between">
+                      <span class="text-slate-500">ARM</span>
+                      <span class="text-emerald-400">Impossible → SQL</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            
+            <!-- Footer -->
+            <div class="mt-6 bg-slate-800 rounded-xl p-4 text-xs text-slate-400">
+              <h3 class="font-semibold text-slate-300 mb-2">Key Lessons</h3>
+              <div class="grid md:grid-cols-3 gap-4">
+                <div>
+                  <span class="text-cyan-400 font-medium">Data Engineering > Algorithms</span>
+                  <p class="mt-1">The right data format made a complex algorithm unnecessary.</p>
+                </div>
+                <div>
+                  <span class="text-cyan-400 font-medium">Study Your Data First</span>
+                  <p class="mt-1">Field population analysis revealed 95% of data was in 20% of fields.</p>
+                </div>
+                <div>
+                  <span class="text-cyan-400 font-medium">Columnar is King</span>
+                  <p class="mt-1">Parquet + DuckDB turned ARM into a GROUP BY query.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    render(html`<${App} />`, document.getElementById('app'));
+  </script>
+  <script>
+    // Report height to parent for iframe auto-sizing
+    function reportHeight() {
+      const height = Math.max(
+        document.body.scrollHeight,
+        document.body.offsetHeight,
+        document.documentElement.scrollHeight,
+        document.documentElement.offsetHeight
+      );
+      if (window.parent !== window) {
+        window.parent.postMessage({ type: 'iframeResize', height: height }, '*');
+      }
+    }
+    setTimeout(reportHeight, 100);
+    setTimeout(reportHeight, 500);
+    setTimeout(reportHeight, 1000);
+    window.addEventListener('resize', reportHeight);
+    new MutationObserver(reportHeight).observe(document.body, { childList: true, subtree: true });
+  </script>
+</body>
+</html>

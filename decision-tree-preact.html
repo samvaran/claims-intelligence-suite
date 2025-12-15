@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Decision Tree Visualizer</title>
+  <script src="https://unpkg.com/preact@10.19.3/dist/preact.umd.js"></script>
+  <script src="https://unpkg.com/preact@10.19.3/hooks/dist/hooks.umd.js"></script>
+  <script src="https://unpkg.com/htm@3.1.1/dist/htm.umd.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-900">
+  <div id="app"></div>
+  <script>
+    const { h, render } = preact;
+    const { useState, useCallback, useRef, useEffect } = preactHooks;
+    const html = htm.bind(h);
+
+    // Decision Tree Node class
+    class TreeNode {
+      constructor(depth = 0) {
+        this.depth = depth;
+        this.featureIndex = null;
+        this.threshold = null;
+        this.left = null;
+        this.right = null;
+        this.prediction = null;
+        this.samples = [];
+        this.isLeaf = false;
+        this.id = Math.random().toString(36).substr(2, 9);
+      }
+    }
+
+    // Calculate Gini impurity
+    function giniImpurity(labels) {
+      if (labels.length === 0) return 0;
+      const counts = {};
+      labels.forEach(l => counts[l] = (counts[l] || 0) + 1);
+      let impurity = 1;
+      Object.values(counts).forEach(count => {
+        const prob = count / labels.length;
+        impurity -= prob * prob;
+      });
+      return impurity;
+    }
+
+    // Find best split for a node
+    function findBestSplit(data, labels, featureIndex) {
+      const values = data.map(d => d[featureIndex]).sort((a, b) => a - b);
+      const uniqueValues = [...new Set(values)];
+      
+      let bestGain = -Infinity;
+      let bestThreshold = null;
+      
+      const parentGini = giniImpurity(labels);
+      
+      for (let i = 0; i < uniqueValues.length - 1; i++) {
+        const threshold = (uniqueValues[i] + uniqueValues[i + 1]) / 2;
+        
+        const leftIndices = [];
+        const rightIndices = [];
+        
+        data.forEach((d, idx) => {
+          if (d[featureIndex] <= threshold) {
+            leftIndices.push(idx);
+          } else {
+            rightIndices.push(idx);
+          }
+        });
+        
+        if (leftIndices.length === 0 || rightIndices.length === 0) continue;
+        
+        const leftLabels = leftIndices.map(i => labels[i]);
+        const rightLabels = rightIndices.map(i => labels[i]);
+        
+        const leftGini = giniImpurity(leftLabels);
+        const rightGini = giniImpurity(rightLabels);
+        
+        const weightedGini = (leftLabels.length * leftGini + rightLabels.length * rightGini) / labels.length;
+        const gain = parentGini - weightedGini;
+        
+        if (gain > bestGain) {
+          bestGain = gain;
+          bestThreshold = threshold;
+        }
+      }
+      
+      return { gain: bestGain, threshold: bestThreshold };
+    }
+
+    // JSON replacer to handle circular refs
+    function replacer(key, value) {
+      if (key === 'left' || key === 'right') {
+        if (value === null) return null;
+        return { ...value, left: value.left, right: value.right };
+      }
+      return value;
+    }
+
+    // Build tree step by step
+    function buildTreeSteps(data, labels, maxDepth = 4, minSamples = 2) {
+      const steps = [];
+      const root = new TreeNode(0);
+      root.samples = data.map((_, i) => i);
+      
+      const queue = [{ node: root, indices: data.map((_, i) => i) }];
+      
+      while (queue.length > 0) {
+        const { node, indices } = queue.shift();
+        const nodeLabels = indices.map(i => labels[i]);
+        const nodeData = indices.map(i => data[i]);
+        
+        const uniqueLabels = [...new Set(nodeLabels)];
+        if (uniqueLabels.length === 1 || node.depth >= maxDepth || indices.length < minSamples) {
+          node.isLeaf = true;
+          const counts = {};
+          nodeLabels.forEach(l => counts[l] = (counts[l] || 0) + 1);
+          node.prediction = Object.entries(counts).sort((a, b) => b[1] - a[1])[0][0];
+          steps.push({ type: 'leaf', node: { ...node }, tree: JSON.parse(JSON.stringify(root, replacer)) });
+          continue;
+        }
+        
+        let bestFeature = 0;
+        let bestThreshold = null;
+        let bestGain = -Infinity;
+        
+        for (let f = 0; f < 2; f++) {
+          const result = findBestSplit(nodeData, nodeLabels, f);
+          if (result.gain > bestGain && result.threshold !== null) {
+            bestGain = result.gain;
+            bestFeature = f;
+            bestThreshold = result.threshold;
+          }
+        }
+        
+        if (bestThreshold === null) {
+          node.isLeaf = true;
+          const counts = {};
+          nodeLabels.forEach(l => counts[l] = (counts[l] || 0) + 1);
+          node.prediction = Object.entries(counts).sort((a, b) => b[1] - a[1])[0][0];
+          steps.push({ type: 'leaf', node: { ...node }, tree: JSON.parse(JSON.stringify(root, replacer)) });
+          continue;
+        }
+        
+        node.featureIndex = bestFeature;
+        node.threshold = bestThreshold;
+        
+        const leftIndices = [];
+        const rightIndices = [];
+        
+        indices.forEach(i => {
+          if (data[i][bestFeature] <= bestThreshold) {
+            leftIndices.push(i);
+          } else {
+            rightIndices.push(i);
+          }
+        });
+        
+        node.left = new TreeNode(node.depth + 1);
+        node.left.samples = leftIndices;
+        node.right = new TreeNode(node.depth + 1);
+        node.right.samples = rightIndices;
+        
+        steps.push({ 
+          type: 'split', 
+          node: { ...node, leftId: node.left.id, rightId: node.right.id },
+          featureIndex: bestFeature,
+          threshold: bestThreshold,
+          tree: JSON.parse(JSON.stringify(root, replacer))
+        });
+        
+        queue.push({ node: node.left, indices: leftIndices });
+        queue.push({ node: node.right, indices: rightIndices });
+      }
+      
+      return { steps, finalTree: root };
+    }
+
+    // Predict with path tracking
+    function predictWithPath(tree, point) {
+      const path = [];
+      let node = tree;
+      
+      while (!node.isLeaf) {
+        path.push(node.id);
+        if (point[node.featureIndex] <= node.threshold) {
+          node = node.left;
+        } else {
+          node = node.right;
+        }
+      }
+      path.push(node.id);
+      
+      return { prediction: node.prediction, path };
+    }
+
+    // Generate sample data
+    function generateData(n = 50) {
+      const data = [];
+      const labels = [];
+      
+      for (let i = 0; i < n; i++) {
+        const x = Math.random() * 100;
+        const y = Math.random() * 100;
+        data.push([x, y]);
+        const label = (x > 50 && y > 40) || (x < 30 && y < 60) ? 'A' : 'B';
+        labels.push(label);
+      }
+      
+      return { data, labels };
+    }
+
+    // Tree visualization component
+    function TreeViz({ tree, highlightPath = [], width = 350, height = 200 }) {
+      if (!tree) return null;
+      
+      const nodes = [];
+      const edges = [];
+      
+      function traverse(node, x, y, level, xOffset) {
+        if (!node) return;
+        
+        const isHighlighted = highlightPath.includes(node.id);
+        nodes.push({ 
+          id: node.id, x, y, 
+          isLeaf: node.isLeaf, 
+          prediction: node.prediction,
+          featureIndex: node.featureIndex,
+          threshold: node.threshold,
+          isHighlighted
+        });
+        
+        const childY = y + 50;
+        const newOffset = xOffset / 2;
+        
+        if (node.left) {
+          const childX = x - xOffset;
+          edges.push({ 
+            x1: x, y1: y + 12, x2: childX, y2: childY - 12,
+            isHighlighted: isHighlighted && highlightPath.includes(node.left.id)
+          });
+          traverse(node.left, childX, childY, level + 1, newOffset);
+        }
+        
+        if (node.right) {
+          const childX = x + xOffset;
+          edges.push({ 
+            x1: x, y1: y + 12, x2: childX, y2: childY - 12,
+            isHighlighted: isHighlighted && highlightPath.includes(node.right.id)
+          });
+          traverse(node.right, childX, childY, level + 1, newOffset);
+        }
+      }
+      
+      traverse(tree, width / 2, 25, 0, width / 4);
+      
+      return html`
+        <svg width=${width} height=${height} class="bg-slate-800 rounded-lg">
+          ${edges.map((e, i) => html`
+            <line key=${i}
+              x1=${e.x1} y1=${e.y1} x2=${e.x2} y2=${e.y2} 
+              stroke=${e.isHighlighted ? '#fbbf24' : '#64748b'} 
+              stroke-width=${e.isHighlighted ? 3 : 1.5}
+            />
+          `)}
+          ${nodes.map((n) => html`
+            <g key=${n.id}>
+              <circle 
+                cx=${n.x} cy=${n.y} r=${12}
+                fill=${n.isLeaf ? (n.prediction === 'A' ? '#3b82f6' : '#ef4444') : '#1e293b'}
+                stroke=${n.isHighlighted ? '#fbbf24' : '#94a3b8'}
+                stroke-width=${n.isHighlighted ? 3 : 2}
+              />
+              ${!n.isLeaf && html`
+                <text x=${n.x} y=${n.y + 28} text-anchor="middle" fill="#94a3b8" font-size="9">
+                  ${n.featureIndex === 0 ? 'X' : 'Y'} ≤ ${n.threshold?.toFixed(0)}
+                </text>
+              `}
+              ${n.isLeaf && html`
+                <text x=${n.x} y=${n.y + 4} text-anchor="middle" fill="white" font-size="10" font-weight="bold">
+                  ${n.prediction}
+                </text>
+              `}
+            </g>
+          `)}
+        </svg>
+      `;
+    }
+
+    // Main component
+    function DecisionTreeViz() {
+      const [data, setData] = useState([]);
+      const [labels, setLabels] = useState([]);
+      const [tree, setTree] = useState(null);
+      const [steps, setSteps] = useState([]);
+      const [currentStep, setCurrentStep] = useState(-1);
+      const [isTraining, setIsTraining] = useState(false);
+      const [inferencePoint, setInferencePoint] = useState(null);
+      const [inferencePath, setInferencePath] = useState([]);
+      const [prediction, setPrediction] = useState(null);
+      const [mode, setMode] = useState('idle');
+      const canvasRef = useRef(null);
+      
+      const canvasSize = 300;
+      const scale = canvasSize / 100;
+      
+      const handleGenerate = useCallback(() => {
+        const { data: newData, labels: newLabels } = generateData(60);
+        setData(newData);
+        setLabels(newLabels);
+        setTree(null);
+        setSteps([]);
+        setCurrentStep(-1);
+        setInferencePoint(null);
+        setInferencePath([]);
+        setPrediction(null);
+        setMode('idle');
+      }, []);
+      
+      useEffect(() => {
+        handleGenerate();
+      }, []);
+      
+      const handleTrain = useCallback(() => {
+        if (data.length === 0) return;
+        
+        const { steps: newSteps, finalTree } = buildTreeSteps(data, labels, 4, 3);
+        setSteps(newSteps);
+        setCurrentStep(-1);
+        setIsTraining(true);
+        setMode('training');
+        setInferencePoint(null);
+        setInferencePath([]);
+        setPrediction(null);
+        
+        let step = 0;
+        const interval = setInterval(() => {
+          if (step < newSteps.length) {
+            setCurrentStep(step);
+            step++;
+          } else {
+            clearInterval(interval);
+            setIsTraining(false);
+            setTree(finalTree);
+            setMode('trained');
+          }
+        }, 800);
+      }, [data, labels]);
+      
+      const handleCanvasClick = useCallback((e) => {
+        if (mode !== 'trained' || !tree) return;
+        
+        const rect = canvasRef.current.getBoundingClientRect();
+        const x = (e.clientX - rect.left) / scale;
+        const y = 100 - (e.clientY - rect.top) / scale;
+        
+        setInferencePoint([x, y]);
+        const { prediction: pred, path } = predictWithPath(tree, [x, y]);
+        setInferencePath(path);
+        setPrediction(pred);
+      }, [mode, tree, scale]);
+      
+      const displayTree = currentStep >= 0 && steps[currentStep] ? steps[currentStep].tree : tree;
+      const currentSplit = currentStep >= 0 && steps[currentStep]?.type === 'split' ? steps[currentStep] : null;
+      
+      return html`
+        <div class="min-h-screen bg-slate-900 text-white p-6">
+          <div class="max-w-4xl mx-auto">
+            <h1 class="text-2xl font-bold mb-2 text-center">Decision Tree Visualizer</h1>
+            <p class="text-slate-400 text-center mb-6">Watch a decision tree learn to classify points, then click to see inference</p>
+            
+            <div class="flex flex-wrap gap-6 justify-center">
+              <div class="bg-slate-800 rounded-xl p-4">
+                <h2 class="text-sm font-semibold mb-3 text-slate-300">Training Data & Decision Boundaries</h2>
+                <svg 
+                  ref=${canvasRef}
+                  width=${canvasSize} 
+                  height=${canvasSize} 
+                  class="bg-slate-900 rounded-lg cursor-crosshair"
+                  onClick=${handleCanvasClick}
+                >
+                  ${[0, 25, 50, 75, 100].map(v => html`
+                    <g key=${v}>
+                      <line x1=${v * scale} y1=${0} x2=${v * scale} y2=${canvasSize} stroke="#334155" stroke-width="0.5" />
+                      <line x1=${0} y1=${v * scale} x2=${canvasSize} y2=${v * scale} stroke="#334155" stroke-width="0.5" />
+                    </g>
+                  `)}
+                  
+                  ${currentStep >= 0 && steps.slice(0, currentStep + 1).filter(s => s.type === 'split').map((s, i) => {
+                    const { featureIndex, threshold } = s;
+                    return featureIndex === 0 
+                      ? html`<line key=${i} x1=${threshold * scale} y1=${0} x2=${threshold * scale} y2=${canvasSize} stroke="#fbbf24" stroke-width="2" stroke-dasharray="4" />`
+                      : html`<line key=${i} x1=${0} y1=${(100 - threshold) * scale} x2=${canvasSize} y2=${(100 - threshold) * scale} stroke="#fbbf24" stroke-width="2" stroke-dasharray="4" />`;
+                  })}
+                  
+                  ${currentSplit && (
+                    currentSplit.featureIndex === 0 
+                      ? html`<line x1=${currentSplit.threshold * scale} y1=${0} x2=${currentSplit.threshold * scale} y2=${canvasSize} stroke="#22c55e" stroke-width="3" />`
+                      : html`<line x1=${0} y1=${(100 - currentSplit.threshold) * scale} x2=${canvasSize} y2=${(100 - currentSplit.threshold) * scale} stroke="#22c55e" stroke-width="3" />`
+                  )}
+                  
+                  ${data.map((point, i) => html`
+                    <circle key=${i}
+                      cx=${point[0] * scale}
+                      cy=${(100 - point[1]) * scale}
+                      r=${5}
+                      fill=${labels[i] === 'A' ? '#3b82f6' : '#ef4444'}
+                      stroke="#fff"
+                      stroke-width="1"
+                      opacity=${0.8}
+                    />
+                  `)}
+                  
+                  ${inferencePoint && html`
+                    <g>
+                      <circle cx=${inferencePoint[0] * scale} cy=${(100 - inferencePoint[1]) * scale} r=${10} fill="none" stroke="#fbbf24" stroke-width="3" />
+                      <circle cx=${inferencePoint[0] * scale} cy=${(100 - inferencePoint[1]) * scale} r=${4} fill="#fbbf24" />
+                    </g>
+                  `}
+                  
+                  <text x=${canvasSize - 15} y=${canvasSize - 8} fill="#64748b" font-size="12">X</text>
+                  <text x=${8} y=${15} fill="#64748b" font-size="12">Y</text>
+                </svg>
+                
+                <div class="flex gap-4 mt-3 text-xs justify-center">
+                  <span class="flex items-center gap-1">
+                    <span class="w-3 h-3 rounded-full bg-blue-500"></span> Class A
+                  </span>
+                  <span class="flex items-center gap-1">
+                    <span class="w-3 h-3 rounded-full bg-red-500"></span> Class B
+                  </span>
+                </div>
+              </div>
+              
+              <div class="bg-slate-800 rounded-xl p-4">
+                <h2 class="text-sm font-semibold mb-3 text-slate-300">Decision Tree Structure</h2>
+                ${displayTree 
+                  ? html`<${TreeViz} tree=${displayTree} highlightPath=${inferencePath} />`
+                  : html`<div class="w-[350px] h-[200px] bg-slate-900 rounded-lg flex items-center justify-center text-slate-500">Click "Train" to build tree</div>`
+                }
+                
+                <div class="mt-3 text-sm">
+                  ${mode === 'training' && currentStep >= 0 && html`
+                    <div class="text-amber-400">
+                      Step ${currentStep + 1}/${steps.length}: ${steps[currentStep]?.type === 'split' 
+                        ? `Splitting on ${steps[currentStep].featureIndex === 0 ? 'X' : 'Y'} ≤ ${steps[currentStep].threshold.toFixed(1)}`
+                        : 'Creating leaf node'}
+                    </div>
+                  `}
+                  ${mode === 'trained' && !inferencePoint && html`
+                    <div class="text-green-400">Training complete! Click on the plot to classify a point.</div>
+                  `}
+                  ${prediction && html`
+                    <div class="text-amber-400 font-semibold">Prediction: Class ${prediction}</div>
+                  `}
+                </div>
+              </div>
+            </div>
+            
+            <div class="flex gap-3 justify-center mt-6">
+              <button
+                onClick=${handleGenerate}
+                disabled=${isTraining}
+                class="px-5 py-2 bg-slate-700 hover:bg-slate-600 disabled:opacity-50 rounded-lg font-medium transition-colors"
+              >
+                New Data
+              </button>
+              <button
+                onClick=${handleTrain}
+                disabled=${isTraining || data.length === 0}
+                class="px-5 py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 rounded-lg font-medium transition-colors"
+              >
+                ${isTraining ? 'Training...' : 'Train Tree'}
+              </button>
+            </div>
+            
+            <div class="mt-6 bg-slate-800 rounded-xl p-4 text-sm text-slate-400">
+              <h3 class="font-semibold text-slate-300 mb-2">How it works</h3>
+              <ul class="space-y-1">
+                <li><span class="text-green-400">Green line</span> — Current split being evaluated</li>
+                <li><span class="text-amber-400">Yellow dashed</span> — Established decision boundaries</li>
+                <li><span class="text-amber-400">Yellow circle</span> — Inference point (click to place)</li>
+                <li><span class="text-amber-400">Highlighted path</span> — Route through tree during inference</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    render(html`<${DecisionTreeViz} />`, document.getElementById('app'));
+  </script>
+  <script>
+    // Report height to parent for iframe auto-sizing
+    function reportHeight() {
+      const height = Math.max(
+        document.body.scrollHeight,
+        document.body.offsetHeight,
+        document.documentElement.scrollHeight,
+        document.documentElement.offsetHeight
+      );
+      if (window.parent !== window) {
+        window.parent.postMessage({ type: 'iframeResize', height: height }, '*');
+      }
+    }
+    setTimeout(reportHeight, 100);
+    setTimeout(reportHeight, 500);
+    setTimeout(reportHeight, 1000);
+    window.addEventListener('resize', reportHeight);
+    new MutationObserver(reportHeight).observe(document.body, { childList: true, subtree: true });
+  </script>
+</body>
+</html>

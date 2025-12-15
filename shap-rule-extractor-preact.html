@@ -1,0 +1,732 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SHAP + Decision Tree Rule Extraction</title>
+  <script src="https://unpkg.com/preact@10.19.3/dist/preact.umd.js"></script>
+  <script src="https://unpkg.com/preact@10.19.3/hooks/dist/hooks.umd.js"></script>
+  <script src="https://unpkg.com/htm@3.1.1/dist/htm.umd.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-900">
+  <div id="app"></div>
+  <script>
+    const { h, render } = preact;
+    const { useState, useMemo, useCallback } = preactHooks;
+    const html = htm.bind(h);
+
+    // ============================================
+    // DECISION TREE IMPLEMENTATION
+    // ============================================
+
+    class TreeNode {
+      constructor(depth = 0) {
+        this.depth = depth;
+        this.featureIndex = null;
+        this.threshold = null;
+        this.left = null;
+        this.right = null;
+        this.prediction = null;
+        this.samples = [];
+        this.isLeaf = false;
+        this.id = Math.random().toString(36).substr(2, 9);
+        this.classCounts = [0, 0];
+      }
+    }
+
+    function giniImpurity(labels) {
+      if (labels.length === 0) return 0;
+      const counts = [0, 0];
+      labels.forEach(l => counts[l]++);
+      let impurity = 1;
+      counts.forEach(count => {
+        const prob = count / labels.length;
+        impurity -= prob * prob;
+      });
+      return impurity;
+    }
+
+    function findBestSplit(data, labels, featureIndex) {
+      const values = data.map(d => d[featureIndex]).sort((a, b) => a - b);
+      const uniqueValues = [...new Set(values)];
+      
+      let bestGain = -Infinity;
+      let bestThreshold = null;
+      
+      const parentGini = giniImpurity(labels);
+      
+      for (let i = 0; i < uniqueValues.length - 1; i++) {
+        const threshold = (uniqueValues[i] + uniqueValues[i + 1]) / 2;
+        
+        const leftIndices = [];
+        const rightIndices = [];
+        
+        data.forEach((d, idx) => {
+          if (d[featureIndex] <= threshold) {
+            leftIndices.push(idx);
+          } else {
+            rightIndices.push(idx);
+          }
+        });
+        
+        if (leftIndices.length === 0 || rightIndices.length === 0) continue;
+        
+        const leftLabels = leftIndices.map(i => labels[i]);
+        const rightLabels = rightIndices.map(i => labels[i]);
+        
+        const leftGini = giniImpurity(leftLabels);
+        const rightGini = giniImpurity(rightLabels);
+        
+        const weightedGini = (leftLabels.length * leftGini + rightLabels.length * rightGini) / labels.length;
+        const gain = parentGini - weightedGini;
+        
+        if (gain > bestGain) {
+          bestGain = gain;
+          bestThreshold = threshold;
+        }
+      }
+      
+      return { gain: bestGain, threshold: bestThreshold };
+    }
+
+    function buildTree(data, labels, featureNames, maxDepth = 4, minSamples = 5) {
+      const root = new TreeNode(0);
+      
+      function build(node, indices) {
+        const nodeLabels = indices.map(i => labels[i]);
+        const nodeData = indices.map(i => data[i]);
+        
+        node.samples = indices;
+        node.classCounts = [
+          nodeLabels.filter(l => l === 0).length,
+          nodeLabels.filter(l => l === 1).length
+        ];
+        
+        const uniqueLabels = [...new Set(nodeLabels)];
+        if (uniqueLabels.length === 1 || node.depth >= maxDepth || indices.length < minSamples) {
+          node.isLeaf = true;
+          node.prediction = node.classCounts[1] > node.classCounts[0] ? 1 : 0;
+          return;
+        }
+        
+        let bestFeature = 0;
+        let bestThreshold = null;
+        let bestGain = -Infinity;
+        
+        for (let f = 0; f < featureNames.length; f++) {
+          const result = findBestSplit(nodeData, nodeLabels, f);
+          if (result.gain > bestGain && result.threshold !== null) {
+            bestGain = result.gain;
+            bestFeature = f;
+            bestThreshold = result.threshold;
+          }
+        }
+        
+        if (bestThreshold === null || bestGain <= 0) {
+          node.isLeaf = true;
+          node.prediction = node.classCounts[1] > node.classCounts[0] ? 1 : 0;
+          return;
+        }
+        
+        node.featureIndex = bestFeature;
+        node.threshold = bestThreshold;
+        node.gain = bestGain;
+        
+        const leftIndices = [];
+        const rightIndices = [];
+        
+        indices.forEach(i => {
+          if (data[i][bestFeature] <= bestThreshold) {
+            leftIndices.push(i);
+          } else {
+            rightIndices.push(i);
+          }
+        });
+        
+        node.left = new TreeNode(node.depth + 1);
+        node.right = new TreeNode(node.depth + 1);
+        
+        build(node.left, leftIndices);
+        build(node.right, rightIndices);
+      }
+      
+      build(root, data.map((_, i) => i));
+      return root;
+    }
+
+    // ============================================
+    // SHAP VALUE CALCULATION (TreeSHAP approximation)
+    // ============================================
+
+    function calculateSHAP(tree, data, featureNames) {
+      const n = data.length;
+      const m = featureNames.length;
+      const shapValues = data.map(() => new Array(m).fill(0));
+      
+      data.forEach((sample, sampleIdx) => {
+        const path = [];
+        let node = tree;
+        
+        while (!node.isLeaf) {
+          const featureVal = sample[node.featureIndex];
+          const goLeft = featureVal <= node.threshold;
+          
+          path.push({
+            featureIndex: node.featureIndex,
+            threshold: node.threshold,
+            featureVal,
+            goLeft,
+            node
+          });
+          
+          node = goLeft ? node.left : node.right;
+        }
+        
+        const baseValue = tree.classCounts[1] / (tree.classCounts[0] + tree.classCounts[1]);
+        
+        path.forEach(step => {
+          const leftProb = step.node.left.samples.length / step.node.samples.length;
+          const rightProb = step.node.right.samples.length / step.node.samples.length;
+          
+          const leftVal = step.node.left.classCounts[1] / 
+            (step.node.left.classCounts[0] + step.node.left.classCounts[1] || 1);
+          const rightVal = step.node.right.classCounts[1] / 
+            (step.node.right.classCounts[0] + step.node.right.classCounts[1] || 1);
+          
+          const expectedBefore = leftProb * leftVal + rightProb * rightVal;
+          const actualVal = step.goLeft ? leftVal : rightVal;
+          
+          const contribution = actualVal - expectedBefore;
+          shapValues[sampleIdx][step.featureIndex] += contribution;
+        });
+      });
+      
+      return shapValues;
+    }
+
+    // ============================================
+    // RULE EXTRACTION
+    // ============================================
+
+    function extractRules(tree, featureNames, shapValues) {
+      const rules = [];
+      
+      function traverse(node, conditions) {
+        if (node.isLeaf) {
+          const featureIndices = [...new Set(conditions.map(c => c.featureIndex))];
+          const leafSamples = node.samples;
+          
+          let shapImportance = 0;
+          if (leafSamples.length > 0 && featureIndices.length > 0) {
+            featureIndices.forEach(fIdx => {
+              const avgShap = leafSamples.reduce((sum, sIdx) => 
+                sum + Math.abs(shapValues[sIdx]?.[fIdx] || 0), 0) / leafSamples.length;
+              shapImportance += avgShap;
+            });
+            shapImportance /= featureIndices.length;
+          }
+          
+          rules.push({
+            id: node.id,
+            conditions: conditions.map(c => ({
+              feature: featureNames[c.featureIndex],
+              featureIndex: c.featureIndex,
+              operator: c.operator,
+              threshold: c.threshold
+            })),
+            prediction: node.prediction,
+            confidence: Math.max(node.classCounts[0], node.classCounts[1]) / 
+              (node.classCounts[0] + node.classCounts[1]),
+            samples: node.samples.length,
+            classCounts: node.classCounts,
+            shapImportance,
+            depth: conditions.length
+          });
+          return;
+        }
+        
+        traverse(node.left, [
+          ...conditions, 
+          { featureIndex: node.featureIndex, operator: '≤', threshold: node.threshold }
+        ]);
+        traverse(node.right, [
+          ...conditions, 
+          { featureIndex: node.featureIndex, operator: '>', threshold: node.threshold }
+        ]);
+      }
+      
+      traverse(tree, []);
+      return rules.sort((a, b) => b.shapImportance - a.shapImportance);
+    }
+
+    // ============================================
+    // DATA GENERATION
+    // ============================================
+
+    function generateDataset(n = 200) {
+      const featureNames = ['Age', 'Income', 'Credit Score', 'Debt Ratio'];
+      const data = [];
+      const labels = [];
+      
+      for (let i = 0; i < n; i++) {
+        const age = 20 + Math.random() * 50;
+        const income = 30000 + Math.random() * 170000;
+        const creditScore = 300 + Math.random() * 550;
+        const debtRatio = Math.random() * 0.8;
+        
+        data.push([age, income, creditScore, debtRatio]);
+        
+        let riskScore = 0;
+        if (age > 45) riskScore += 1;
+        if (income < 60000) riskScore += 1.5;
+        if (creditScore < 650) riskScore += 2;
+        if (debtRatio > 0.4) riskScore += 1.5;
+        
+        riskScore += (Math.random() - 0.5) * 2;
+        
+        labels.push(riskScore > 3 ? 1 : 0);
+      }
+      
+      return { data, labels, featureNames };
+    }
+
+    // ============================================
+    // VISUALIZATION COMPONENTS
+    // ============================================
+
+    function SHAPBar({ value, maxValue, label, color }) {
+      const width = Math.abs(value) / maxValue * 100;
+      const isPositive = value >= 0;
+      
+      return html`
+        <div class="flex items-center gap-2 text-sm">
+          <span class="w-24 text-right text-slate-400 truncate">${label}</span>
+          <div class="flex-1 h-6 bg-slate-700 rounded relative">
+            <div class="absolute inset-0 flex items-center justify-center">
+              <div class="w-px h-full bg-slate-500" />
+            </div>
+            <div 
+              class="absolute top-0 h-full rounded ${isPositive ? 'bg-red-500' : 'bg-blue-500'}"
+              style=${{
+                width: `${width / 2}%`,
+                left: isPositive ? '50%' : `${50 - width / 2}%`
+              }}
+            />
+          </div>
+          <span class="w-16 text-right ${isPositive ? 'text-red-400' : 'text-blue-400'}">
+            ${value >= 0 ? '+' : ''}${value.toFixed(3)}
+          </span>
+        </div>
+      `;
+    }
+
+    function RuleCard({ rule, isSelected, onClick, featureColors }) {
+      const predictionLabel = rule.prediction === 1 ? 'High Risk' : 'Low Risk';
+      const predictionColor = rule.prediction === 1 ? 'text-red-400' : 'text-emerald-400';
+      
+      return html`
+        <div 
+          class="p-3 rounded-lg cursor-pointer transition-all ${
+            isSelected 
+              ? 'bg-slate-700 ring-2 ring-amber-500' 
+              : 'bg-slate-800 hover:bg-slate-750 border border-slate-700'
+          }"
+          onClick=${onClick}
+        >
+          <div class="flex items-start justify-between mb-2">
+            <span class="font-semibold ${predictionColor}">${predictionLabel}</span>
+            <div class="flex items-center gap-2">
+              <span class="text-xs text-slate-500">SHAP:</span>
+              <span class="text-amber-400 font-mono text-sm">
+                ${rule.shapImportance.toFixed(3)}
+              </span>
+            </div>
+          </div>
+          
+          <div class="space-y-1 mb-2">
+            ${rule.conditions.map((cond, i) => html`
+              <div key=${i} class="flex items-center gap-1 text-sm">
+                ${i > 0 && html`<span class="text-slate-500">AND</span>`}
+                <span 
+                  class="px-1.5 py-0.5 rounded text-xs font-medium"
+                  style=${{ backgroundColor: featureColors[cond.featureIndex] + '33', color: featureColors[cond.featureIndex] }}
+                >
+                  ${cond.feature}
+                </span>
+                <span class="text-slate-400">${cond.operator}</span>
+                <span class="text-white font-mono">
+                  ${cond.feature === 'Income' ? `$${cond.threshold.toFixed(0)}` :
+                   cond.feature === 'Debt Ratio' ? cond.threshold.toFixed(2) :
+                   cond.threshold.toFixed(0)}
+                </span>
+              </div>
+            `)}
+          </div>
+          
+          <div class="flex gap-4 text-xs text-slate-500">
+            <span>Samples: ${rule.samples}</span>
+            <span>Confidence: ${(rule.confidence * 100).toFixed(0)}%</span>
+            <span>Depth: ${rule.depth}</span>
+          </div>
+        </div>
+      `;
+    }
+
+    function TreeVisualization({ tree, featureNames, selectedRule, featureColors }) {
+      const width = 500;
+      const height = 380;
+      
+      const nodes = [];
+      const edges = [];
+      
+      function traverse(node, x, y, xOffset) {
+        if (!node) return;
+        
+        nodes.push({
+          id: node.id,
+          x, y,
+          isLeaf: node.isLeaf,
+          prediction: node.prediction,
+          featureIndex: node.featureIndex,
+          threshold: node.threshold,
+          samples: node.samples.length,
+          isHighlighted: selectedRule?.id === node.id,
+          featureName: featureNames[node.featureIndex]
+        });
+        
+        if (!node.isLeaf) {
+          const childY = y + 65;
+          const newOffset = xOffset * 0.55;
+          
+          if (node.left) {
+            edges.push({ x1: x, y1: y + 15, x2: x - xOffset, y2: childY - 15, label: '≤' });
+            traverse(node.left, x - xOffset, childY, newOffset);
+          }
+          if (node.right) {
+            edges.push({ x1: x, y1: y + 15, x2: x + xOffset, y2: childY - 15, label: '>' });
+            traverse(node.right, x + xOffset, childY, newOffset);
+          }
+        }
+      }
+      
+      traverse(tree, width / 2, 30, width / 5);
+      
+      return html`
+        <svg width=${width} height=${height} class="bg-slate-900 rounded-lg">
+          ${edges.map((e, i) => html`
+            <line key=${i} x1=${e.x1} y1=${e.y1} x2=${e.x2} y2=${e.y2} 
+              stroke="#475569" stroke-width="1.5" />
+          `)}
+          ${nodes.map(n => html`
+            <g key=${n.id}>
+              ${n.isLeaf ? html`
+                <rect
+                  x=${n.x - 20} y=${n.y - 12}
+                  width=${40} height=${24}
+                  rx=${4}
+                  fill=${n.prediction === 1 ? '#dc2626' : '#059669'}
+                  stroke=${n.isHighlighted ? '#fbbf24' : 'none'}
+                  stroke-width=${n.isHighlighted ? 3 : 0}
+                />
+                <text x=${n.x} y=${n.y + 4} text-anchor="middle" fill="white" font-size="10" font-weight="bold">
+                  ${n.prediction === 1 ? 'Risk' : 'Safe'}
+                </text>
+              ` : html`
+                <circle
+                  cx=${n.x} cy=${n.y} r=${15}
+                  fill=${featureColors[n.featureIndex] || '#3b82f6'}
+                  stroke=${n.isHighlighted ? '#fbbf24' : '#1e293b'}
+                  stroke-width=${n.isHighlighted ? 3 : 2}
+                />
+                <text x=${n.x} y=${n.y + 30} text-anchor="middle" fill="#94a3b8" font-size="8">
+                  ${n.featureName}
+                </text>
+                <text x=${n.x} y=${n.y + 40} text-anchor="middle" fill="#64748b" font-size="8">
+                  ≤ ${n.featureName === 'Income' ? `$${(n.threshold/1000).toFixed(0)}k` :
+                     n.featureName === 'Debt Ratio' ? n.threshold.toFixed(2) :
+                     n.threshold.toFixed(0)}
+                </text>
+              `}
+            </g>
+          `)}
+        </svg>
+      `;
+    }
+
+    function FeatureImportanceChart({ shapValues, featureNames, featureColors }) {
+      const importance = featureNames.map((name, idx) => {
+        const meanAbsShap = shapValues.reduce((sum, row) => 
+          sum + Math.abs(row[idx]), 0) / shapValues.length;
+        return { name, importance: meanAbsShap, index: idx };
+      }).sort((a, b) => b.importance - a.importance);
+      
+      const maxImportance = Math.max(...importance.map(f => f.importance));
+      
+      return html`
+        <div class="space-y-2">
+          ${importance.map(f => html`
+            <div key=${f.name} class="flex items-center gap-2">
+              <span class="w-24 text-sm text-slate-400 truncate">${f.name}</span>
+              <div class="flex-1 h-5 bg-slate-700 rounded overflow-hidden">
+                <div 
+                  class="h-full rounded"
+                  style=${{ 
+                    width: `${(f.importance / maxImportance) * 100}%`,
+                    backgroundColor: featureColors[f.index]
+                  }}
+                />
+              </div>
+              <span class="w-12 text-right text-sm font-mono text-slate-300">
+                ${f.importance.toFixed(3)}
+              </span>
+            </div>
+          `)}
+        </div>
+      `;
+    }
+
+    function SampleExplainer({ sample, shapValues, sampleIndex, featureNames, prediction, featureColors }) {
+      const maxShap = Math.max(...shapValues.map(row => Math.max(...row.map(Math.abs))));
+      const sampleShap = shapValues[sampleIndex];
+      
+      return html`
+        <div class="bg-slate-800 rounded-lg p-4">
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="font-semibold text-slate-300">Sample #${sampleIndex + 1} Explanation</h3>
+            <span class="px-2 py-1 rounded text-sm font-medium ${
+              prediction === 1 ? 'bg-red-900/50 text-red-400' : 'bg-emerald-900/50 text-emerald-400'
+            }">
+              ${prediction === 1 ? 'High Risk' : 'Low Risk'}
+            </span>
+          </div>
+          
+          <div class="grid grid-cols-2 gap-2 mb-4 text-sm">
+            ${featureNames.map((name, idx) => html`
+              <div key=${name} class="flex justify-between">
+                <span class="text-slate-500">${name}:</span>
+                <span class="text-white font-mono">
+                  ${name === 'Income' ? `$${sample[idx].toFixed(0)}` :
+                   name === 'Debt Ratio' ? sample[idx].toFixed(2) :
+                   sample[idx].toFixed(0)}
+                </span>
+              </div>
+            `)}
+          </div>
+          
+          <div class="space-y-1">
+            <div class="text-xs text-slate-500 mb-2">
+              SHAP Contributions (← Low Risk | High Risk →)
+            </div>
+            ${featureNames.map((name, idx) => html`
+              <${SHAPBar} 
+                key=${name}
+                value=${sampleShap[idx]} 
+                maxValue=${maxShap} 
+                label=${name}
+                color=${featureColors[idx]}
+              />
+            `)}
+          </div>
+        </div>
+      `;
+    }
+
+    // ============================================
+    // MAIN COMPONENT
+    // ============================================
+
+    function SHAPRuleExtractor() {
+      const [selectedRuleIndex, setSelectedRuleIndex] = useState(null);
+      const [selectedSampleIndex, setSelectedSampleIndex] = useState(0);
+      const [dataKey, setDataKey] = useState(0);
+      
+      const featureColors = ['#f59e0b', '#3b82f6', '#10b981', '#ec4899'];
+      
+      const { data, labels, featureNames, tree, shapValues, rules } = useMemo(() => {
+        const { data, labels, featureNames } = generateDataset(200);
+        const tree = buildTree(data, labels, featureNames, 4, 10);
+        const shapValues = calculateSHAP(tree, data, featureNames);
+        const rules = extractRules(tree, featureNames, shapValues);
+        return { data, labels, featureNames, tree, shapValues, rules };
+      }, [dataKey]);
+      
+      const selectedSamplePrediction = useMemo(() => {
+        let node = tree;
+        const sample = data[selectedSampleIndex];
+        while (!node.isLeaf) {
+          node = sample[node.featureIndex] <= node.threshold ? node.left : node.right;
+        }
+        return node.prediction;
+      }, [tree, data, selectedSampleIndex]);
+      
+      const selectedRule = selectedRuleIndex !== null ? rules[selectedRuleIndex] : null;
+      
+      return html`
+        <div class="min-h-screen bg-slate-900 text-white p-4">
+          <div class="max-w-6xl mx-auto">
+            <div class="text-center mb-6">
+              <h1 class="text-2xl font-bold mb-1">SHAP + Decision Tree Rule Extraction</h1>
+              <p class="text-slate-400 text-sm">
+                Extract interpretable rules from a decision tree, ranked by SHAP importance
+              </p>
+            </div>
+            
+            <div class="grid lg:grid-cols-3 gap-4">
+              <!-- Left column - Tree & Feature Importance -->
+              <div class="lg:col-span-2 space-y-4">
+                <div class="bg-slate-800 rounded-xl p-4">
+                  <div class="flex items-center justify-between mb-3">
+                    <h2 class="font-semibold text-slate-300">Decision Tree</h2>
+                    <button
+                      onClick=${() => { setDataKey(k => k + 1); setSelectedRuleIndex(null); }}
+                      class="px-3 py-1 bg-slate-700 hover:bg-slate-600 rounded text-sm transition-colors"
+                    >
+                      Regenerate
+                    </button>
+                  </div>
+                  <${TreeVisualization}
+                    tree=${tree} 
+                    featureNames=${featureNames}
+                    selectedRule=${selectedRule}
+                    featureColors=${featureColors}
+                  />
+                  <div class="flex gap-4 mt-3 text-xs justify-center flex-wrap">
+                    ${featureNames.map((name, i) => html`
+                      <span key=${name} class="flex items-center gap-1">
+                        <span 
+                          class="w-3 h-3 rounded-full"
+                          style=${{ backgroundColor: featureColors[i] }}
+                        />
+                        ${name}
+                      </span>
+                    `)}
+                  </div>
+                </div>
+                
+                <div class="grid md:grid-cols-2 gap-4">
+                  <div class="bg-slate-800 rounded-xl p-4">
+                    <h2 class="font-semibold text-slate-300 mb-3">
+                      Global Feature Importance (Mean |SHAP|)
+                    </h2>
+                    <${FeatureImportanceChart}
+                      shapValues=${shapValues}
+                      featureNames=${featureNames}
+                      featureColors=${featureColors}
+                    />
+                  </div>
+                  
+                  <div>
+                    <div class="flex items-center justify-between mb-2">
+                      <h2 class="font-semibold text-slate-300">Explain Sample</h2>
+                      <select
+                        value=${selectedSampleIndex}
+                        onChange=${(e) => setSelectedSampleIndex(parseInt(e.target.value))}
+                        class="bg-slate-700 rounded px-2 py-1 text-sm"
+                      >
+                        ${data.slice(0, 50).map((_, i) => html`
+                          <option key=${i} value=${i}>Sample #${i + 1}</option>
+                        `)}
+                      </select>
+                    </div>
+                    <${SampleExplainer}
+                      sample=${data[selectedSampleIndex]}
+                      shapValues=${shapValues}
+                      sampleIndex=${selectedSampleIndex}
+                      featureNames=${featureNames}
+                      prediction=${selectedSamplePrediction}
+                      featureColors=${featureColors}
+                    />
+                  </div>
+                </div>
+              </div>
+              
+              <!-- Right column - Extracted Rules -->
+              <div class="space-y-4">
+                <div class="bg-slate-800 rounded-xl p-4">
+                  <h2 class="font-semibold text-slate-300 mb-1">
+                    Extracted Rules
+                  </h2>
+                  <p class="text-xs text-slate-500 mb-3">
+                    Ranked by SHAP importance — click to highlight
+                  </p>
+                  
+                  <div class="space-y-2 max-h-[600px] overflow-y-auto pr-1">
+                    ${rules.map((rule, i) => html`
+                      <${RuleCard}
+                        key=${rule.id}
+                        rule=${rule}
+                        isSelected=${selectedRuleIndex === i}
+                        onClick=${() => setSelectedRuleIndex(selectedRuleIndex === i ? null : i)}
+                        featureColors=${featureColors}
+                      />
+                    `)}
+                  </div>
+                </div>
+                
+                ${selectedRule && html`
+                  <div class="bg-amber-900/20 border border-amber-700 rounded-xl p-4">
+                    <h3 class="font-semibold text-amber-400 mb-2">Selected Rule</h3>
+                    <pre class="text-sm text-slate-300 whitespace-pre-wrap">${`IF ${selectedRule.conditions.map(c => 
+  `${c.feature} ${c.operator} ${
+    c.feature === 'Income' ? `$${c.threshold.toFixed(0)}` :
+    c.feature === 'Debt Ratio' ? c.threshold.toFixed(2) :
+    c.threshold.toFixed(0)
+  }`
+).join('\n   AND ')}
+THEN ${selectedRule.prediction === 1 ? 'High Risk' : 'Low Risk'}
+
+Coverage: ${selectedRule.samples} samples (${(selectedRule.samples / data.length * 100).toFixed(1)}%)
+Confidence: ${(selectedRule.confidence * 100).toFixed(1)}%
+SHAP Importance: ${selectedRule.shapImportance.toFixed(4)}`}</pre>
+                  </div>
+                `}
+              </div>
+            </div>
+            
+            <!-- Legend -->
+            <div class="mt-6 bg-slate-800 rounded-xl p-4 text-sm text-slate-400">
+              <h3 class="font-semibold text-slate-300 mb-2">How It Works</h3>
+              <div class="grid md:grid-cols-3 gap-4">
+                <div>
+                  <span class="text-amber-400 font-medium">1. Build Tree</span>
+                  <p class="text-xs mt-1">Train a decision tree on the dataset using Gini impurity for splits</p>
+                </div>
+                <div>
+                  <span class="text-amber-400 font-medium">2. Calculate SHAP</span>
+                  <p class="text-xs mt-1">Compute SHAP values showing each feature's contribution to predictions</p>
+                </div>
+                <div>
+                  <span class="text-amber-400 font-medium">3. Rank Rules</span>
+                  <p class="text-xs mt-1">Extract rules from leaf paths and rank by average SHAP importance</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    render(html`<${SHAPRuleExtractor} />`, document.getElementById('app'));
+  </script>
+  <script>
+    // Report height to parent for iframe auto-sizing
+    function reportHeight() {
+      const height = Math.max(
+        document.body.scrollHeight,
+        document.body.offsetHeight,
+        document.documentElement.scrollHeight,
+        document.documentElement.offsetHeight
+      );
+      if (window.parent !== window) {
+        window.parent.postMessage({ type: 'iframeResize', height: height }, '*');
+      }
+    }
+    setTimeout(reportHeight, 100);
+    setTimeout(reportHeight, 500);
+    setTimeout(reportHeight, 1000);
+    window.addEventListener('resize', reportHeight);
+    new MutationObserver(reportHeight).observe(document.body, { childList: true, subtree: true });
+  </script>
+</body>
+</html>

@@ -1,0 +1,1022 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Medical Claims Denial Predictor - SHAP Rule Extraction</title>
+  <script src="https://unpkg.com/preact@10.19.3/dist/preact.umd.js"></script>
+  <script src="https://unpkg.com/preact@10.19.3/hooks/dist/hooks.umd.js"></script>
+  <script src="https://unpkg.com/htm@3.1.1/dist/htm.umd.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-900">
+  <div id="app"></div>
+  <script>
+    const { h, render } = preact;
+    const { useState, useMemo, useCallback } = preactHooks;
+    const html = htm.bind(h);
+
+    // ============================================
+    // MEDICAL CLAIMS DATA GENERATION
+    // ============================================
+
+    const DIAGNOSIS_CODES = [
+      { code: 'E11.9', desc: 'Type 2 diabetes mellitus without complications' },
+      { code: 'I10', desc: 'Essential hypertension' },
+      { code: 'J06.9', desc: 'Acute upper respiratory infection' },
+      { code: 'M54.5', desc: 'Low back pain' },
+      { code: 'F32.9', desc: 'Major depressive disorder' },
+      { code: 'K21.0', desc: 'GERD with esophagitis' },
+      { code: 'J45.909', desc: 'Unspecified asthma' },
+      { code: 'G43.909', desc: 'Migraine, unspecified' },
+      { code: 'N39.0', desc: 'Urinary tract infection' },
+      { code: 'R10.9', desc: 'Unspecified abdominal pain' },
+    ];
+
+    const PROCEDURE_CODES = [
+      { code: '99213', desc: 'Office visit, established patient, low complexity', avgCost: 150 },
+      { code: '99214', desc: 'Office visit, established patient, moderate complexity', avgCost: 200 },
+      { code: '99215', desc: 'Office visit, established patient, high complexity', avgCost: 300 },
+      { code: '99283', desc: 'Emergency dept visit, moderate severity', avgCost: 500 },
+      { code: '99284', desc: 'Emergency dept visit, high severity', avgCost: 800 },
+      { code: '71046', desc: 'Chest X-ray, 2 views', avgCost: 250 },
+      { code: '80053', desc: 'Comprehensive metabolic panel', avgCost: 100 },
+      { code: '85025', desc: 'Complete blood count (CBC)', avgCost: 50 },
+      { code: '93000', desc: 'Electrocardiogram (ECG)', avgCost: 150 },
+      { code: '36415', desc: 'Venipuncture', avgCost: 25 },
+      { code: '90834', desc: 'Psychotherapy, 45 min', avgCost: 175 },
+      { code: '97110', desc: 'Physical therapy exercises', avgCost: 100 },
+    ];
+
+    const PLACE_OF_SERVICE = [
+      { code: '11', desc: 'Office' },
+      { code: '21', desc: 'Inpatient Hospital' },
+      { code: '22', desc: 'Outpatient Hospital' },
+      { code: '23', desc: 'Emergency Room' },
+      { code: '31', desc: 'Skilled Nursing Facility' },
+    ];
+
+    const PROVIDER_SPECIALTIES = [
+      'Family Medicine', 'Internal Medicine', 'Emergency Medicine',
+      'Cardiology', 'Orthopedics', 'Psychiatry', 'Neurology', 'Radiology'
+    ];
+
+    const DENIAL_REASONS = [
+      'Medical necessity not established',
+      'Prior authorization required',
+      'Service not covered under plan',
+      'Duplicate claim submission',
+      'Provider out of network',
+      'Exceeded benefit limits',
+      'Incomplete documentation',
+      'Coding error detected',
+    ];
+
+    function generateRawClaim(id) {
+      const numDiagnoses = 1 + Math.floor(Math.random() * 4);
+      const numProcedures = 1 + Math.floor(Math.random() * 6);
+      const numPriorClaims = Math.floor(Math.random() * 10);
+      
+      const diagnoses = [];
+      const usedDx = new Set();
+      for (let i = 0; i < numDiagnoses; i++) {
+        let dx;
+        do {
+          dx = DIAGNOSIS_CODES[Math.floor(Math.random() * DIAGNOSIS_CODES.length)];
+        } while (usedDx.has(dx.code));
+        usedDx.add(dx.code);
+        diagnoses.push({
+          code: dx.code,
+          description: dx.desc,
+          isPrimary: i === 0,
+          onsetDate: new Date(Date.now() - Math.random() * 365 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]
+        });
+      }
+
+      const procedures = [];
+      let totalCharged = 0;
+      for (let i = 0; i < numProcedures; i++) {
+        const proc = PROCEDURE_CODES[Math.floor(Math.random() * PROCEDURE_CODES.length)];
+        const units = 1 + Math.floor(Math.random() * 3);
+        const charged = proc.avgCost * units * (0.8 + Math.random() * 0.8);
+        totalCharged += charged;
+        procedures.push({
+          code: proc.code,
+          description: proc.desc,
+          units: units,
+          chargedAmount: Math.round(charged * 100) / 100,
+          modifier: Math.random() > 0.8 ? ['25', '59', '76'][Math.floor(Math.random() * 3)] : null
+        });
+      }
+
+      const placeOfService = PLACE_OF_SERVICE[Math.floor(Math.random() * PLACE_OF_SERVICE.length)];
+      const isEmergency = placeOfService.code === '23';
+      const isInpatient = placeOfService.code === '21';
+      
+      const priorAuth = Math.random() > 0.7;
+      const priorAuthApproved = priorAuth ? Math.random() > 0.3 : null;
+      
+      const providerInNetwork = Math.random() > 0.2;
+      const patientAge = 18 + Math.floor(Math.random() * 70);
+      
+      const priorClaims = [];
+      for (let i = 0; i < numPriorClaims; i++) {
+        priorClaims.push({
+          claimId: `CLM-${10000 + Math.floor(Math.random() * 90000)}`,
+          serviceDate: new Date(Date.now() - (30 + Math.random() * 335) * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
+          totalCharged: Math.round((100 + Math.random() * 2000) * 100) / 100,
+          status: Math.random() > 0.15 ? 'PAID' : 'DENIED',
+          diagnosisCode: DIAGNOSIS_CODES[Math.floor(Math.random() * DIAGNOSIS_CODES.length)].code
+        });
+      }
+
+      // Denial logic (realistic rules we want to discover)
+      let denialProbability = 0.1; // Base denial rate
+      
+      // High cost claims more likely denied
+      if (totalCharged > 1500) denialProbability += 0.15;
+      if (totalCharged > 3000) denialProbability += 0.2;
+      
+      // Prior auth issues
+      if (priorAuth && !priorAuthApproved) denialProbability += 0.5;
+      
+      // Out of network
+      if (!providerInNetwork) denialProbability += 0.3;
+      
+      // ER visits without emergency dx
+      const hasEmergencyDx = diagnoses.some(d => 
+        ['R10.9', 'J06.9', 'N39.0'].includes(d.code) === false
+      );
+      if (isEmergency && !hasEmergencyDx) denialProbability += 0.2;
+      
+      // Many procedures = more scrutiny
+      if (numProcedures > 4) denialProbability += 0.15;
+      
+      // History of denials
+      const priorDenials = priorClaims.filter(c => c.status === 'DENIED').length;
+      if (priorDenials > 2) denialProbability += 0.1;
+      
+      // Certain diagnosis + procedure mismatches
+      const hasMentalHealthDx = diagnoses.some(d => d.code.startsWith('F'));
+      const hasMentalHealthProc = procedures.some(p => p.code === '90834');
+      if (hasMentalHealthDx && !hasMentalHealthProc) denialProbability += 0.05;
+      
+      const isDenied = Math.random() < Math.min(denialProbability, 0.85);
+      
+      return {
+        claimId: `CLM-${100000 + id}`,
+        submissionDate: new Date().toISOString().split('T')[0],
+        patient: {
+          memberId: `MBR-${50000 + Math.floor(Math.random() * 50000)}`,
+          age: patientAge,
+          gender: Math.random() > 0.5 ? 'M' : 'F',
+          planType: ['HMO', 'PPO', 'EPO', 'POS'][Math.floor(Math.random() * 4)]
+        },
+        provider: {
+          npi: `${1000000000 + Math.floor(Math.random() * 900000000)}`,
+          specialty: PROVIDER_SPECIALTIES[Math.floor(Math.random() * PROVIDER_SPECIALTIES.length)],
+          inNetwork: providerInNetwork
+        },
+        service: {
+          dateOfService: new Date(Date.now() - Math.random() * 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
+          placeOfService: placeOfService,
+          isEmergency: isEmergency
+        },
+        diagnoses: diagnoses,
+        procedures: procedures,
+        billing: {
+          totalChargedAmount: Math.round(totalCharged * 100) / 100,
+          expectedAllowedAmount: Math.round(totalCharged * 0.6 * 100) / 100,
+          patientResponsibility: Math.round(totalCharged * 0.2 * 100) / 100
+        },
+        authorization: {
+          required: priorAuth,
+          obtained: priorAuth ? priorAuthApproved : null,
+          authNumber: priorAuth && priorAuthApproved ? `AUTH-${Math.floor(Math.random() * 1000000)}` : null
+        },
+        priorClaims: priorClaims,
+        // Outcome
+        status: isDenied ? 'DENIED' : 'APPROVED',
+        denialReason: isDenied ? DENIAL_REASONS[Math.floor(Math.random() * DENIAL_REASONS.length)] : null
+      };
+    }
+
+    // ============================================
+    // FEATURE EXTRACTION FROM NESTED JSON
+    // ============================================
+
+    const FEATURE_DEFINITIONS = [
+      { 
+        name: 'total_charged', 
+        extract: c => c.billing.totalChargedAmount,
+        format: v => `$${v.toFixed(0)}`,
+        description: 'billing.totalChargedAmount'
+      },
+      { 
+        name: 'num_procedures', 
+        extract: c => c.procedures.length,
+        format: v => v.toString(),
+        description: 'procedures.length'
+      },
+      { 
+        name: 'num_diagnoses', 
+        extract: c => c.diagnoses.length,
+        format: v => v.toString(),
+        description: 'diagnoses.length'
+      },
+      { 
+        name: 'provider_in_network', 
+        extract: c => c.provider.inNetwork ? 1 : 0,
+        format: v => v === 1 ? 'Yes' : 'No',
+        description: 'provider.inNetwork'
+      },
+      { 
+        name: 'prior_auth_issue', 
+        extract: c => (c.authorization.required && !c.authorization.obtained) ? 1 : 0,
+        format: v => v === 1 ? 'Yes' : 'No',
+        description: 'authorization.required && !obtained'
+      },
+      { 
+        name: 'is_emergency', 
+        extract: c => c.service.isEmergency ? 1 : 0,
+        format: v => v === 1 ? 'Yes' : 'No',
+        description: 'service.isEmergency'
+      },
+      { 
+        name: 'patient_age', 
+        extract: c => c.patient.age,
+        format: v => v.toString(),
+        description: 'patient.age'
+      },
+      { 
+        name: 'prior_denials', 
+        extract: c => c.priorClaims.filter(p => p.status === 'DENIED').length,
+        format: v => v.toString(),
+        description: 'priorClaims.filter(DENIED).length'
+      },
+      { 
+        name: 'max_procedure_cost', 
+        extract: c => Math.max(...c.procedures.map(p => p.chargedAmount)),
+        format: v => `$${v.toFixed(0)}`,
+        description: 'max(procedures[*].chargedAmount)'
+      },
+      { 
+        name: 'has_mental_health_dx', 
+        extract: c => c.diagnoses.some(d => d.code.startsWith('F')) ? 1 : 0,
+        format: v => v === 1 ? 'Yes' : 'No',
+        description: 'diagnoses.some(code starts with F)'
+      },
+      { 
+        name: 'claim_history_count', 
+        extract: c => c.priorClaims.length,
+        format: v => v.toString(),
+        description: 'priorClaims.length'
+      },
+      { 
+        name: 'is_inpatient', 
+        extract: c => c.service.placeOfService.code === '21' ? 1 : 0,
+        format: v => v === 1 ? 'Yes' : 'No',
+        description: 'placeOfService.code === "21"'
+      },
+    ];
+
+    function extractFeatures(claim) {
+      return FEATURE_DEFINITIONS.map(f => f.extract(claim));
+    }
+
+    // ============================================
+    // DECISION TREE IMPLEMENTATION
+    // ============================================
+
+    class TreeNode {
+      constructor(depth = 0) {
+        this.depth = depth;
+        this.featureIndex = null;
+        this.threshold = null;
+        this.left = null;
+        this.right = null;
+        this.prediction = null;
+        this.samples = [];
+        this.isLeaf = false;
+        this.id = Math.random().toString(36).substr(2, 9);
+        this.classCounts = [0, 0];
+      }
+    }
+
+    function giniImpurity(labels) {
+      if (labels.length === 0) return 0;
+      const counts = [0, 0];
+      labels.forEach(l => counts[l]++);
+      let impurity = 1;
+      counts.forEach(count => {
+        const prob = count / labels.length;
+        impurity -= prob * prob;
+      });
+      return impurity;
+    }
+
+    function findBestSplit(data, labels, featureIndex) {
+      const values = data.map(d => d[featureIndex]).sort((a, b) => a - b);
+      const uniqueValues = [...new Set(values)];
+      
+      let bestGain = -Infinity;
+      let bestThreshold = null;
+      
+      const parentGini = giniImpurity(labels);
+      
+      for (let i = 0; i < uniqueValues.length - 1; i++) {
+        const threshold = (uniqueValues[i] + uniqueValues[i + 1]) / 2;
+        
+        const leftIndices = [];
+        const rightIndices = [];
+        
+        data.forEach((d, idx) => {
+          if (d[featureIndex] <= threshold) {
+            leftIndices.push(idx);
+          } else {
+            rightIndices.push(idx);
+          }
+        });
+        
+        if (leftIndices.length === 0 || rightIndices.length === 0) continue;
+        
+        const leftLabels = leftIndices.map(i => labels[i]);
+        const rightLabels = rightIndices.map(i => labels[i]);
+        
+        const leftGini = giniImpurity(leftLabels);
+        const rightGini = giniImpurity(rightLabels);
+        
+        const weightedGini = (leftLabels.length * leftGini + rightLabels.length * rightGini) / labels.length;
+        const gain = parentGini - weightedGini;
+        
+        if (gain > bestGain) {
+          bestGain = gain;
+          bestThreshold = threshold;
+        }
+      }
+      
+      return { gain: bestGain, threshold: bestThreshold };
+    }
+
+    function buildTree(data, labels, featureNames, maxDepth = 4, minSamples = 10) {
+      const root = new TreeNode(0);
+      
+      function build(node, indices) {
+        const nodeLabels = indices.map(i => labels[i]);
+        const nodeData = indices.map(i => data[i]);
+        
+        node.samples = indices;
+        node.classCounts = [
+          nodeLabels.filter(l => l === 0).length,
+          nodeLabels.filter(l => l === 1).length
+        ];
+        
+        const uniqueLabels = [...new Set(nodeLabels)];
+        if (uniqueLabels.length === 1 || node.depth >= maxDepth || indices.length < minSamples) {
+          node.isLeaf = true;
+          node.prediction = node.classCounts[1] > node.classCounts[0] ? 1 : 0;
+          return;
+        }
+        
+        let bestFeature = 0;
+        let bestThreshold = null;
+        let bestGain = -Infinity;
+        
+        for (let f = 0; f < featureNames.length; f++) {
+          const result = findBestSplit(nodeData, nodeLabels, f);
+          if (result.gain > bestGain && result.threshold !== null) {
+            bestGain = result.gain;
+            bestFeature = f;
+            bestThreshold = result.threshold;
+          }
+        }
+        
+        if (bestThreshold === null || bestGain <= 0) {
+          node.isLeaf = true;
+          node.prediction = node.classCounts[1] > node.classCounts[0] ? 1 : 0;
+          return;
+        }
+        
+        node.featureIndex = bestFeature;
+        node.threshold = bestThreshold;
+        node.gain = bestGain;
+        
+        const leftIndices = [];
+        const rightIndices = [];
+        
+        indices.forEach(i => {
+          if (data[i][bestFeature] <= bestThreshold) {
+            leftIndices.push(i);
+          } else {
+            rightIndices.push(i);
+          }
+        });
+        
+        node.left = new TreeNode(node.depth + 1);
+        node.right = new TreeNode(node.depth + 1);
+        
+        build(node.left, leftIndices);
+        build(node.right, rightIndices);
+      }
+      
+      build(root, data.map((_, i) => i));
+      return root;
+    }
+
+    // ============================================
+    // SHAP CALCULATION
+    // ============================================
+
+    function calculateSHAP(tree, data, featureNames) {
+      const n = data.length;
+      const m = featureNames.length;
+      const shapValues = data.map(() => new Array(m).fill(0));
+      
+      data.forEach((sample, sampleIdx) => {
+        const path = [];
+        let node = tree;
+        
+        while (!node.isLeaf) {
+          const featureVal = sample[node.featureIndex];
+          const goLeft = featureVal <= node.threshold;
+          
+          path.push({
+            featureIndex: node.featureIndex,
+            threshold: node.threshold,
+            featureVal,
+            goLeft,
+            node
+          });
+          
+          node = goLeft ? node.left : node.right;
+        }
+        
+        path.forEach(step => {
+          const leftProb = step.node.left.samples.length / step.node.samples.length;
+          const rightProb = step.node.right.samples.length / step.node.samples.length;
+          
+          const leftVal = step.node.left.classCounts[1] / 
+            (step.node.left.classCounts[0] + step.node.left.classCounts[1] || 1);
+          const rightVal = step.node.right.classCounts[1] / 
+            (step.node.right.classCounts[0] + step.node.right.classCounts[1] || 1);
+          
+          const expectedBefore = leftProb * leftVal + rightProb * rightVal;
+          const actualVal = step.goLeft ? leftVal : rightVal;
+          
+          const contribution = actualVal - expectedBefore;
+          shapValues[sampleIdx][step.featureIndex] += contribution;
+        });
+      });
+      
+      return shapValues;
+    }
+
+    // ============================================
+    // RULE EXTRACTION
+    // ============================================
+
+    function extractRules(tree, featureNames, shapValues, featureDefs) {
+      const rules = [];
+      
+      function traverse(node, conditions) {
+        if (node.isLeaf) {
+          const featureIndices = [...new Set(conditions.map(c => c.featureIndex))];
+          const leafSamples = node.samples;
+          
+          let shapImportance = 0;
+          if (leafSamples.length > 0 && featureIndices.length > 0) {
+            featureIndices.forEach(fIdx => {
+              const avgShap = leafSamples.reduce((sum, sIdx) => 
+                sum + Math.abs(shapValues[sIdx]?.[fIdx] || 0), 0) / leafSamples.length;
+              shapImportance += avgShap;
+            });
+            shapImportance /= featureIndices.length;
+          }
+          
+          rules.push({
+            id: node.id,
+            conditions: conditions.map(c => ({
+              feature: featureNames[c.featureIndex],
+              featureIndex: c.featureIndex,
+              operator: c.operator,
+              threshold: c.threshold,
+              jsonPath: featureDefs[c.featureIndex].description
+            })),
+            prediction: node.prediction,
+            confidence: Math.max(node.classCounts[0], node.classCounts[1]) / 
+              (node.classCounts[0] + node.classCounts[1]),
+            samples: node.samples.length,
+            classCounts: node.classCounts,
+            shapImportance,
+            depth: conditions.length
+          });
+          return;
+        }
+        
+        traverse(node.left, [
+          ...conditions, 
+          { featureIndex: node.featureIndex, operator: '≤', threshold: node.threshold }
+        ]);
+        traverse(node.right, [
+          ...conditions, 
+          { featureIndex: node.featureIndex, operator: '>', threshold: node.threshold }
+        ]);
+      }
+      
+      traverse(tree, []);
+      return rules.sort((a, b) => b.shapImportance - a.shapImportance);
+    }
+
+    // ============================================
+    // COMPONENTS
+    // ============================================
+
+    function JSONViewer({ claim, compact = false }) {
+      const [expanded, setExpanded] = useState({});
+      
+      const toggle = (key) => {
+        setExpanded(prev => ({ ...prev, [key]: !prev[key] }));
+      };
+      
+      if (compact) {
+        return html`
+          <div class="font-mono text-xs bg-slate-950 rounded p-2 max-h-48 overflow-auto">
+            <pre class="text-slate-400">${JSON.stringify(claim, null, 2).slice(0, 800)}...</pre>
+          </div>
+        `;
+      }
+      
+      const renderValue = (val, key, depth = 0) => {
+        if (Array.isArray(val)) {
+          const isExp = expanded[key];
+          return html`
+            <span>
+              <span class="text-slate-500 cursor-pointer hover:text-slate-300" onClick=${() => toggle(key)}>
+                [${isExp ? '' : `${val.length} items`}
+              </span>
+              ${isExp && val.map((v, i) => html`
+                <div style=${{ marginLeft: (depth + 1) * 12 + 'px' }}>
+                  ${renderValue(v, `${key}.${i}`, depth + 1)}${i < val.length - 1 ? ',' : ''}
+                </div>
+              `)}
+              <span class="text-slate-500">${isExp ? ']' : ''}</span>
+            </span>
+          `;
+        }
+        if (typeof val === 'object' && val !== null) {
+          const isExp = expanded[key];
+          return html`
+            <span>
+              <span class="text-slate-500 cursor-pointer hover:text-slate-300" onClick=${() => toggle(key)}>
+                {${isExp ? '' : '...'}
+              </span>
+              ${isExp && Object.entries(val).map(([k, v], i, arr) => html`
+                <div style=${{ marginLeft: (depth + 1) * 12 + 'px' }}>
+                  <span class="text-purple-400">"${k}"</span>: ${renderValue(v, `${key}.${k}`, depth + 1)}${i < arr.length - 1 ? ',' : ''}
+                </div>
+              `)}
+              <span class="text-slate-500">${isExp ? '}' : ''}</span>
+            </span>
+          `;
+        }
+        if (typeof val === 'string') return html`<span class="text-green-400">"${val}"</span>`;
+        if (typeof val === 'number') return html`<span class="text-amber-400">${val}</span>`;
+        if (typeof val === 'boolean') return html`<span class="text-blue-400">${val.toString()}</span>`;
+        return html`<span class="text-slate-500">null</span>`;
+      };
+      
+      return html`
+        <div class="font-mono text-xs bg-slate-950 rounded p-3 max-h-64 overflow-auto">
+          ${renderValue(claim, 'root', 0)}
+        </div>
+      `;
+    }
+
+    function FeatureExtractionPanel({ claim, features, featureDefs }) {
+      return html`
+        <div class="bg-slate-800 rounded-lg p-3">
+          <h4 class="text-xs font-semibold text-slate-400 mb-2">Extracted Features</h4>
+          <div class="space-y-1">
+            ${featureDefs.map((def, i) => html`
+              <div key=${i} class="flex items-center justify-between text-xs">
+                <div class="flex items-center gap-2">
+                  <span class="text-slate-300">${def.name}</span>
+                  <span class="text-slate-600 text-[10px]">${def.description}</span>
+                </div>
+                <span class="font-mono text-amber-400">${def.format(features[i])}</span>
+              </div>
+            `)}
+          </div>
+        </div>
+      `;
+    }
+
+    function SHAPBar({ value, maxValue, label }) {
+      const width = Math.abs(value) / maxValue * 100;
+      const isPositive = value >= 0;
+      
+      return html`
+        <div class="flex items-center gap-2 text-xs">
+          <span class="w-28 text-right text-slate-400 truncate">${label}</span>
+          <div class="flex-1 h-5 bg-slate-700 rounded relative">
+            <div class="absolute inset-0 flex items-center justify-center">
+              <div class="w-px h-full bg-slate-500" />
+            </div>
+            <div 
+              class="absolute top-0 h-full rounded ${isPositive ? 'bg-red-500' : 'bg-emerald-500'}"
+              style=${{
+                width: `${width / 2}%`,
+                left: isPositive ? '50%' : `${50 - width / 2}%`
+              }}
+            />
+          </div>
+          <span class="w-14 text-right font-mono ${isPositive ? 'text-red-400' : 'text-emerald-400'}">
+            ${value >= 0 ? '+' : ''}${value.toFixed(3)}
+          </span>
+        </div>
+      `;
+    }
+
+    function RuleCard({ rule, isSelected, onClick, featureDefs }) {
+      const predictionLabel = rule.prediction === 1 ? 'DENY' : 'APPROVE';
+      const predictionColor = rule.prediction === 1 ? 'text-red-400 bg-red-900/30' : 'text-emerald-400 bg-emerald-900/30';
+      
+      return html`
+        <div 
+          class="p-3 rounded-lg cursor-pointer transition-all ${
+            isSelected 
+              ? 'bg-slate-700 ring-2 ring-amber-500' 
+              : 'bg-slate-800/50 hover:bg-slate-800 border border-slate-700'
+          }"
+          onClick=${onClick}
+        >
+          <div class="flex items-center justify-between mb-2">
+            <span class="px-2 py-0.5 rounded text-xs font-bold ${predictionColor}">${predictionLabel}</span>
+            <div class="flex items-center gap-1">
+              <span class="text-[10px] text-slate-500">SHAP</span>
+              <span class="text-amber-400 font-mono text-xs">${rule.shapImportance.toFixed(3)}</span>
+            </div>
+          </div>
+          
+          <div class="space-y-1 mb-2">
+            ${rule.conditions.map((cond, i) => html`
+              <div key=${i} class="text-xs">
+                ${i > 0 && html`<span class="text-slate-500 mr-1">AND</span>`}
+                <span class="text-cyan-400">${cond.feature}</span>
+                <span class="text-slate-400 mx-1">${cond.operator}</span>
+                <span class="text-white font-mono">
+                  ${featureDefs[cond.featureIndex].format(cond.threshold)}
+                </span>
+              </div>
+            `)}
+          </div>
+          
+          <div class="flex gap-3 text-[10px] text-slate-500">
+            <span>${rule.samples} claims</span>
+            <span>${(rule.confidence * 100).toFixed(0)}% conf</span>
+            <span>depth ${rule.depth}</span>
+          </div>
+        </div>
+      `;
+    }
+
+    function TreeVisualization({ tree, featureNames, selectedRule }) {
+      const width = 580;
+      const height = 400;
+      
+      const nodes = [];
+      const edges = [];
+      
+      function traverse(node, x, y, xOffset) {
+        if (!node) return;
+        
+        nodes.push({
+          id: node.id,
+          x, y,
+          isLeaf: node.isLeaf,
+          prediction: node.prediction,
+          featureIndex: node.featureIndex,
+          threshold: node.threshold,
+          samples: node.samples.length,
+          classCounts: node.classCounts,
+          isHighlighted: selectedRule?.id === node.id,
+          featureName: featureNames[node.featureIndex]
+        });
+        
+        if (!node.isLeaf) {
+          const childY = y + 75;
+          const newOffset = xOffset * 0.52;
+          
+          if (node.left) {
+            edges.push({ x1: x, y1: y + 18, x2: x - xOffset, y2: childY - 18 });
+            traverse(node.left, x - xOffset, childY, newOffset);
+          }
+          if (node.right) {
+            edges.push({ x1: x, y1: y + 18, x2: x + xOffset, y2: childY - 18 });
+            traverse(node.right, x + xOffset, childY, newOffset);
+          }
+        }
+      }
+      
+      traverse(tree, width / 2, 35, width / 5);
+      
+      return html`
+        <svg width=${width} height=${height} class="bg-slate-900 rounded-lg">
+          ${edges.map((e, i) => html`
+            <line key=${i} x1=${e.x1} y1=${e.y1} x2=${e.x2} y2=${e.y2} 
+              stroke="#475569" stroke-width="1.5" />
+          `)}
+          ${nodes.map(n => html`
+            <g key=${n.id}>
+              ${n.isLeaf ? html`
+                <rect
+                  x=${n.x - 28} y=${n.y - 16}
+                  width=${56} height=${32}
+                  rx=${4}
+                  fill=${n.prediction === 1 ? '#991b1b' : '#065f46'}
+                  stroke=${n.isHighlighted ? '#fbbf24' : 'none'}
+                  stroke-width=${n.isHighlighted ? 3 : 0}
+                />
+                <text x=${n.x} y=${n.y - 2} text-anchor="middle" fill="white" font-size="9" font-weight="bold">
+                  ${n.prediction === 1 ? 'DENY' : 'APPROVE'}
+                </text>
+                <text x=${n.x} y=${n.y + 10} text-anchor="middle" fill="#94a3b8" font-size="8">
+                  ${n.classCounts[1]}/${n.classCounts[0] + n.classCounts[1]}
+                </text>
+              ` : html`
+                <rect
+                  x=${n.x - 45} y=${n.y - 16}
+                  width=${90} height=${32}
+                  rx=${4}
+                  fill="#1e293b"
+                  stroke=${n.isHighlighted ? '#fbbf24' : '#475569'}
+                  stroke-width=${n.isHighlighted ? 2 : 1}
+                />
+                <text x=${n.x} y=${n.y - 2} text-anchor="middle" fill="#67e8f9" font-size="8" font-weight="500">
+                  ${n.featureName}
+                </text>
+                <text x=${n.x} y=${n.y + 10} text-anchor="middle" fill="#94a3b8" font-size="8">
+                  ≤ ${typeof n.threshold === 'number' && n.threshold % 1 !== 0 ? n.threshold.toFixed(2) : n.threshold}
+                </text>
+              `}
+            </g>
+          `)}
+        </svg>
+      `;
+    }
+
+    function FeatureImportanceChart({ shapValues, featureNames }) {
+      const importance = featureNames.map((name, idx) => {
+        const meanAbsShap = shapValues.reduce((sum, row) => 
+          sum + Math.abs(row[idx]), 0) / shapValues.length;
+        return { name, importance: meanAbsShap, index: idx };
+      }).sort((a, b) => b.importance - a.importance).slice(0, 8);
+      
+      const maxImportance = Math.max(...importance.map(f => f.importance));
+      
+      return html`
+        <div class="space-y-1">
+          ${importance.map(f => html`
+            <div key=${f.name} class="flex items-center gap-2">
+              <span class="w-28 text-xs text-slate-400 truncate">${f.name}</span>
+              <div class="flex-1 h-4 bg-slate-700 rounded overflow-hidden">
+                <div 
+                  class="h-full rounded bg-gradient-to-r from-cyan-600 to-cyan-400"
+                  style=${{ width: `${(f.importance / maxImportance) * 100}%` }}
+                />
+              </div>
+              <span class="w-12 text-right text-xs font-mono text-slate-300">
+                ${f.importance.toFixed(3)}
+              </span>
+            </div>
+          `)}
+        </div>
+      `;
+    }
+
+    // ============================================
+    // MAIN APP
+    // ============================================
+
+    function App() {
+      const [selectedRuleIndex, setSelectedRuleIndex] = useState(null);
+      const [selectedClaimIndex, setSelectedClaimIndex] = useState(0);
+      const [dataKey, setDataKey] = useState(0);
+      const [showRawJson, setShowRawJson] = useState(false);
+      
+      const featureNames = FEATURE_DEFINITIONS.map(f => f.name);
+      
+      // Generate claims and train model
+      const { claims, features, labels, tree, shapValues, rules } = useMemo(() => {
+        const claims = Array.from({ length: 500 }, (_, i) => generateRawClaim(i));
+        const features = claims.map(extractFeatures);
+        const labels = claims.map(c => c.status === 'DENIED' ? 1 : 0);
+        const tree = buildTree(features, labels, featureNames, 4, 15);
+        const shapValues = calculateSHAP(tree, features, featureNames);
+        const rules = extractRules(tree, featureNames, shapValues, FEATURE_DEFINITIONS);
+        return { claims, features, labels, tree, shapValues, rules };
+      }, [dataKey]);
+      
+      const selectedClaim = claims[selectedClaimIndex];
+      const selectedFeatures = features[selectedClaimIndex];
+      const selectedShap = shapValues[selectedClaimIndex];
+      const maxShap = Math.max(...shapValues.flat().map(Math.abs));
+      
+      const selectedRule = selectedRuleIndex !== null ? rules[selectedRuleIndex] : null;
+      
+      const denialRate = (labels.filter(l => l === 1).length / labels.length * 100).toFixed(1);
+      
+      return html`
+        <div class="min-h-screen bg-slate-900 text-white p-4">
+          <div class="max-w-7xl mx-auto">
+            <!-- Header -->
+            <div class="text-center mb-4">
+              <h1 class="text-2xl font-bold mb-1">Medical Claims Denial Predictor</h1>
+              <p class="text-slate-400 text-sm">
+                SHAP-powered rule extraction from nested JSON claim data
+              </p>
+            </div>
+            
+            <!-- Stats Bar -->
+            <div class="flex items-center justify-center gap-6 mb-4 text-sm">
+              <div class="flex items-center gap-2">
+                <span class="text-slate-500">Claims:</span>
+                <span class="font-mono text-white">${claims.length}</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <span class="text-slate-500">Denial Rate:</span>
+                <span class="font-mono text-red-400">${denialRate}%</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <span class="text-slate-500">Features:</span>
+                <span class="font-mono text-white">${featureNames.length}</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <span class="text-slate-500">Rules Extracted:</span>
+                <span class="font-mono text-amber-400">${rules.length}</span>
+              </div>
+              <button
+                onClick=${() => { setDataKey(k => k + 1); setSelectedRuleIndex(null); }}
+                class="px-3 py-1 bg-slate-700 hover:bg-slate-600 rounded text-xs transition-colors"
+              >
+                Regenerate Data
+              </button>
+            </div>
+            
+            <div class="grid lg:grid-cols-12 gap-4">
+              <!-- Left: Claim Inspector -->
+              <div class="lg:col-span-4 space-y-3">
+                <div class="bg-slate-800 rounded-xl p-4">
+                  <div class="flex items-center justify-between mb-3">
+                    <h2 class="font-semibold text-slate-300">Claim Inspector</h2>
+                    <select
+                      value=${selectedClaimIndex}
+                      onChange=${(e) => setSelectedClaimIndex(parseInt(e.target.value))}
+                      class="bg-slate-700 rounded px-2 py-1 text-xs"
+                    >
+                      ${claims.slice(0, 100).map((c, i) => html`
+                        <option key=${i} value=${i}>
+                          ${c.claimId} - ${c.status}
+                        </option>
+                      `)}
+                    </select>
+                  </div>
+                  
+                  <div class="flex items-center justify-between mb-3">
+                    <span class="text-xs text-slate-500">Raw JSON (nested, 900+ fields simulated)</span>
+                    <button
+                      onClick=${() => setShowRawJson(!showRawJson)}
+                      class="text-xs text-cyan-400 hover:text-cyan-300"
+                    >
+                      ${showRawJson ? 'Hide' : 'Show'}
+                    </button>
+                  </div>
+                  
+                  ${showRawJson && html`
+                    <${JSONViewer} claim=${selectedClaim} />
+                  `}
+                  
+                  <div class="mt-3">
+                    <${FeatureExtractionPanel} 
+                      claim=${selectedClaim}
+                      features=${selectedFeatures}
+                      featureDefs=${FEATURE_DEFINITIONS}
+                    />
+                  </div>
+                  
+                  <div class="mt-3 p-3 rounded-lg ${selectedClaim.status === 'DENIED' ? 'bg-red-900/20 border border-red-800' : 'bg-emerald-900/20 border border-emerald-800'}">
+                    <div class="flex items-center justify-between">
+                      <span class="text-xs text-slate-400">Actual Outcome</span>
+                      <span class="font-bold ${selectedClaim.status === 'DENIED' ? 'text-red-400' : 'text-emerald-400'}">
+                        ${selectedClaim.status}
+                      </span>
+                    </div>
+                    ${selectedClaim.denialReason && html`
+                      <div class="text-xs text-slate-500 mt-1">${selectedClaim.denialReason}</div>
+                    `}
+                  </div>
+                </div>
+                
+                <!-- SHAP Explanation -->
+                <div class="bg-slate-800 rounded-xl p-4">
+                  <h3 class="font-semibold text-slate-300 mb-2 text-sm">SHAP Explanation</h3>
+                  <div class="text-[10px] text-slate-500 mb-2">← Approve | Deny →</div>
+                  <div class="space-y-1">
+                    ${featureNames.map((name, idx) => html`
+                      <${SHAPBar}
+                        key=${name}
+                        value=${selectedShap[idx]}
+                        maxValue=${maxShap}
+                        label=${name}
+                      />
+                    `)}
+                  </div>
+                </div>
+              </div>
+              
+              <!-- Center: Tree + Importance -->
+              <div class="lg:col-span-5 space-y-3">
+                <div class="bg-slate-800 rounded-xl p-4">
+                  <h2 class="font-semibold text-slate-300 mb-3">Decision Tree</h2>
+                  <${TreeVisualization}
+                    tree=${tree}
+                    featureNames=${featureNames}
+                    selectedRule=${selectedRule}
+                  />
+                </div>
+                
+                <div class="bg-slate-800 rounded-xl p-4">
+                  <h2 class="font-semibold text-slate-300 mb-3 text-sm">Global Feature Importance</h2>
+                  <${FeatureImportanceChart}
+                    shapValues=${shapValues}
+                    featureNames=${featureNames}
+                  />
+                </div>
+              </div>
+              
+              <!-- Right: Extracted Rules -->
+              <div class="lg:col-span-3 space-y-3">
+                <div class="bg-slate-800 rounded-xl p-4">
+                  <h2 class="font-semibold text-slate-300 mb-1">Extracted Rules</h2>
+                  <p class="text-[10px] text-slate-500 mb-3">Ranked by SHAP importance</p>
+                  
+                  <div class="space-y-2 max-h-[500px] overflow-y-auto pr-1">
+                    ${rules.map((rule, i) => html`
+                      <${RuleCard}
+                        key=${rule.id}
+                        rule=${rule}
+                        isSelected=${selectedRuleIndex === i}
+                        onClick=${() => setSelectedRuleIndex(selectedRuleIndex === i ? null : i)}
+                        featureDefs=${FEATURE_DEFINITIONS}
+                      />
+                    `)}
+                  </div>
+                </div>
+                
+                ${selectedRule && html`
+                  <div class="bg-amber-900/20 border border-amber-700 rounded-xl p-4">
+                    <h3 class="font-semibold text-amber-400 mb-2 text-sm">Rule as Code</h3>
+                    <pre class="text-xs text-slate-300 whitespace-pre-wrap font-mono bg-slate-950 rounded p-2">${`IF ${selectedRule.conditions.map(c => 
+  `claim.${c.jsonPath} ${c.operator} ${FEATURE_DEFINITIONS[c.featureIndex].format(c.threshold)}`
+).join('\n   AND ')}
+THEN → ${selectedRule.prediction === 1 ? 'DENY' : 'APPROVE'}
+
+// Coverage: ${selectedRule.samples} claims
+// Confidence: ${(selectedRule.confidence * 100).toFixed(1)}%
+// SHAP Score: ${selectedRule.shapImportance.toFixed(4)}`}</pre>
+                  </div>
+                `}
+              </div>
+            </div>
+            
+            <!-- Footer explanation -->
+            <div class="mt-4 bg-slate-800 rounded-xl p-4 text-sm text-slate-400">
+              <h3 class="font-semibold text-slate-300 mb-2">How It Works</h3>
+              <div class="grid md:grid-cols-4 gap-4 text-xs">
+                <div>
+                  <span class="text-cyan-400 font-medium">1. Raw Claims</span>
+                  <p class="mt-1">Nested JSON with diagnoses[], procedures[], priorClaims[] arrays</p>
+                </div>
+                <div>
+                  <span class="text-cyan-400 font-medium">2. Feature Extraction</span>
+                  <p class="mt-1">Flatten nested structures into ML-ready features</p>
+                </div>
+                <div>
+                  <span class="text-cyan-400 font-medium">3. Train + SHAP</span>
+                  <p class="mt-1">Decision tree learns patterns, SHAP explains contributions</p>
+                </div>
+                <div>
+                  <span class="text-cyan-400 font-medium">4. Extract Rules</span>
+                  <p class="mt-1">Convert tree paths to human-readable rules, ranked by impact</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    render(html`<${App} />`, document.getElementById('app'));
+  </script>
+</body>
+</html>

@@ -539,13 +539,16 @@
       <header id="overview" class="content-block">
         <h1>Claims Intelligence Suite</h1>
         <p class="subtitle">
-          Machine learning for automated rule discovery in medical claims
+          Automated pattern discovery from medical claims correction data
         </p>
         <p class="meta">
           Samvaran Sharma | 2025 | 6-Week Project |
           <a href="https://www.linkedin.com/in/samvaran/" target="_blank"
             >LinkedIn</a
           >
+        </p>
+        <p style="font-size: 1.05rem; margin-top: 1rem; color: var(--text);">
+          <strong>420K claim pairs. 200ms queries. Days of manual analysis → seconds.</strong>
         </p>
       </header>
 
@@ -668,6 +671,25 @@
         <p>
           For our claims data, naive Apriori would need to evaluate billions of
           potential itemsets—computationally intractable for interactive use.
+        </p>
+
+        <h3>Why Standard ARM Libraries Failed</h3>
+        <p>
+          I started with the obvious approach: standard ARM libraries like
+          <code>mlxtend</code> (FP-Growth, Apriori). They failed immediately.
+          The problem wasn't just scale—it was structure. These libraries expect
+          transaction data (basket of items per row), but claims have a
+          different shape: each claim has hundreds of fields, most sparsely
+          populated, with the "outcome" being which fields changed during
+          correction.
+        </p>
+        <p>
+          The insight: rather than forcing the data into a transaction format
+          and running general-purpose ARM, I could flip the problem. Start from
+          the output (which fields changed?), then query backward to find
+          correlated inputs. This "output-first" approach meant I could use
+          simple SQL aggregations on columnar data—no candidate generation, no
+          exponential blowup, just fast <code>GROUP BY</code> queries.
         </p>
       </div>
 
@@ -1086,21 +1108,26 @@ ORDER BY lift DESC;</code></pre>
         <ul>
           <li>
             <strong>Approval probability model:</strong> XGBoost on the
-            flattened claim data to predict P(approval). SHAP explanations would
-            show exactly what needs to change—and we could simulate
-            modifications to show "if you change X, approval odds increase by
-            Y%."
+            flattened claim data to predict P(approval). I explored decision
+            trees + SHAP early in the project but pivoted to ARM when I realized
+            the feature engineering wasn't mature enough. Now that we have clean,
+            flattened data with validated features, supervised models become
+            viable—SHAP explanations would show exactly what needs to change,
+            and we could simulate modifications to show "if you change X,
+            approval odds increase by Y%."
           </li>
           <li>
             <strong>Expected return model:</strong> We have approval/denial, but
             not dollar amounts yet. A model predicting expected recovery per
-            claim would enable prioritization and even liquidity offerings to
-            sites.
+            claim would enable prioritization—routing high-value claims to
+            senior reviewers and potentially offering liquidity to sites based
+            on expected recovery.
           </li>
           <li>
             <strong>Two-stage architecture:</strong> As data scales 10x, a
             lightweight first-stage model could filter to high-potential claims
-            before expensive feature computation.
+            before expensive feature computation—similar to how search engines
+            use cheap retrieval before expensive ranking.
           </li>
         </ul>
 

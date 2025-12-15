@@ -1,0 +1,1223 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Claims Intelligence Suite | Samvaran Sharma</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,wght@0,400;0,600;1,400&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --bg: #fffff8;
+        --text: #111;
+        --text-secondary: #555;
+        --text-muted: #888;
+        --accent: #1a1a2e;
+        --border: #ddd;
+        --highlight: #fef3c7;
+        --impact-green: #059669;
+        --ml-blue: #2563eb;
+        --content-width: 800px;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html {
+        font-size: 15px;
+        scroll-behavior: smooth;
+      }
+
+      body {
+        font-family: "Source Serif 4", "Palatino", Georgia, serif;
+        background: var(--bg);
+        color: var(--text);
+        line-height: 1.7;
+        margin: 0;
+        padding: 0;
+      }
+
+      /* Floating TOC */
+      .toc {
+        position: fixed;
+        left: 1.5rem;
+        top: 2rem;
+        width: 200px;
+        max-height: calc(100vh - 4rem);
+        overflow-y: auto;
+        padding: 1rem;
+        background: white;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        font-size: 0.85rem;
+        z-index: 100;
+      }
+
+      .toc h4 {
+        margin: 0 0 0.75rem 0;
+        font-size: 0.75rem;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--text-muted);
+      }
+
+      .toc ol {
+        list-style: none;
+        padding: 0;
+        margin: 0;
+      }
+
+      .toc li {
+        margin-bottom: 0.5rem;
+      }
+
+      .toc a {
+        color: var(--text-secondary);
+        text-decoration: none;
+        display: block;
+        padding: 0.3rem 0.5rem;
+        border-radius: 4px;
+        transition: all 0.15s ease;
+      }
+
+      .toc a:hover {
+        background: #f1f5f9;
+        color: var(--text);
+      }
+
+      .toc a.active {
+        background: var(--ml-blue);
+        color: white;
+      }
+
+      .toc .section-num {
+        color: var(--text-muted);
+        margin-right: 0.3rem;
+        font-size: 0.8em;
+      }
+
+      /* Main content - offset to the right of TOC */
+      .main-content {
+        margin-left: 240px;
+        margin-right: 60px;
+        padding: 3rem 4rem 4rem 4rem;
+      }
+
+      h1 {
+        font-size: 2.4rem;
+        font-weight: 600;
+        margin: 0 0 0.3rem 0;
+        letter-spacing: -0.02em;
+      }
+
+      h2 {
+        font-size: 1.6rem;
+        font-weight: 600;
+        margin: 3rem 0 1rem 0;
+        color: var(--text);
+        padding-top: 1rem;
+        border-top: 1px solid var(--border);
+      }
+
+      h2:first-of-type {
+        border-top: none;
+        margin-top: 2rem;
+      }
+
+      h3 {
+        font-size: 1.2rem;
+        font-weight: 600;
+        margin: 2rem 0 0.75rem 0;
+        color: var(--text-secondary);
+      }
+
+      p {
+        margin: 0 0 1rem 0;
+      }
+
+      .subtitle {
+        font-size: 1.1rem;
+        color: var(--text-secondary);
+        font-style: italic;
+        margin-bottom: 0.5rem;
+      }
+
+      .meta {
+        font-size: 0.9rem;
+        color: var(--text-muted);
+        margin-bottom: 2rem;
+      }
+
+      a {
+        color: var(--ml-blue);
+        text-decoration: none;
+      }
+
+      a:hover {
+        text-decoration: underline;
+      }
+
+      /* Stats banner */
+      .stats-banner {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 1rem;
+        margin: 2rem 0;
+        padding: 1.5rem 2rem;
+        background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+        color: white;
+        justify-content: center;
+        border-radius: 8px;
+      }
+
+      .stat {
+        flex: 1;
+        min-width: 100px;
+        max-width: 180px;
+        text-align: center;
+      }
+
+      .stat-value {
+        font-size: 1.8rem;
+        font-weight: 600;
+        display: block;
+        line-height: 1.2;
+      }
+
+      .stat-label {
+        font-size: 0.75rem;
+        opacity: 0.8;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+      }
+
+      /* Impact callout */
+      .impact-callout {
+        background: linear-gradient(135deg, #ecfdf5 0%, #d1fae5 100%);
+        border-left: 4px solid var(--impact-green);
+        padding: 1.25rem;
+        margin: 2rem 0;
+        border-radius: 0 8px 8px 0;
+      }
+
+      .impact-callout strong {
+        color: var(--impact-green);
+      }
+
+      /* Demo embed containers */
+      .demo-embed {
+        margin: 2.5rem 0;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: #0f172a;
+        overflow: hidden;
+      }
+
+      .demo-embed iframe {
+        width: 100%;
+        min-height: 800px;
+        border: none;
+        display: block;
+      }
+
+      .demo-caption {
+        padding: 0.75rem 2rem;
+        background: #1e293b;
+        color: #94a3b8;
+        font-size: 0.85rem;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+
+      .demo-caption a {
+        color: #60a5fa;
+        font-size: 0.8rem;
+      }
+
+      /* Technique cards */
+      .technique-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+        gap: 1rem;
+        margin: 1.5rem 0;
+      }
+
+      .technique {
+        background: #eff6ff;
+        padding: 1rem;
+        border-radius: 6px;
+        border: 1px solid #bfdbfe;
+      }
+
+      .technique-name {
+        font-weight: 600;
+        color: var(--ml-blue);
+        margin-bottom: 0.3rem;
+      }
+
+      .technique-desc {
+        font-size: 0.85rem;
+        color: var(--text-secondary);
+      }
+
+      /* Product cards */
+      .products-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+        gap: 1.5rem;
+        margin: 2rem 0;
+      }
+
+      .product-card {
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 1.5rem;
+        background: white;
+        transition: box-shadow 0.2s ease, transform 0.2s ease;
+      }
+
+      .product-card:hover {
+        box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
+        transform: translateY(-2px);
+      }
+
+      .product-card.primary {
+        border-color: #f59e0b;
+        background: linear-gradient(135deg, #fffbeb 0%, white 100%);
+      }
+
+      .product-icon {
+        font-size: 1.75rem;
+        margin-bottom: 0.5rem;
+      }
+
+      .product-name {
+        font-size: 1.1rem;
+        font-weight: 600;
+        margin: 0 0 0.3rem 0;
+      }
+
+      .product-tagline {
+        font-size: 0.9rem;
+        color: var(--text-secondary);
+        font-style: italic;
+        margin-bottom: 0.75rem;
+      }
+
+      .product-impact {
+        background: #ecfdf5;
+        border-radius: 4px;
+        padding: 0.5rem 0.75rem;
+        font-size: 0.8rem;
+        color: var(--impact-green);
+        font-weight: 500;
+      }
+
+      .badge {
+        display: inline-block;
+        font-size: 0.65rem;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        padding: 0.2rem 0.5rem;
+        border-radius: 3px;
+        background: #fef3c7;
+        color: #92400e;
+        margin-bottom: 0.5rem;
+      }
+
+      /* Pipeline visualization */
+      .pipeline {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        flex-wrap: wrap;
+        justify-content: center;
+        margin: 1.5rem 0;
+        padding: 1.5rem;
+        background: #f8fafc;
+        border-radius: 8px;
+      }
+
+      .pipeline-step {
+        background: white;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 0.75rem 1rem;
+        text-align: center;
+        min-width: 90px;
+      }
+
+      .pipeline-step .icon {
+        font-size: 1.3rem;
+        display: block;
+        margin-bottom: 0.2rem;
+      }
+
+      .pipeline-step .label {
+        font-size: 0.8rem;
+        font-weight: 600;
+      }
+
+      .pipeline-step .sublabel {
+        font-size: 0.65rem;
+        color: var(--text-muted);
+      }
+
+      .pipeline-arrow {
+        color: var(--text-muted);
+        font-size: 1rem;
+      }
+
+      /* Code blocks */
+      code {
+        font-family: "SF Mono", "Consolas", "Monaco", monospace;
+        font-size: 0.85em;
+        background: #f1f5f9;
+        padding: 0.15rem 0.4rem;
+        border-radius: 3px;
+      }
+
+      pre {
+        background: #1e293b;
+        color: #e2e8f0;
+        padding: 1.25rem;
+        border-radius: 6px;
+        overflow-x: auto;
+        font-size: 0.8rem;
+        line-height: 1.5;
+      }
+
+      pre code {
+        background: none;
+        padding: 0;
+        color: inherit;
+      }
+
+      /* Impact grid */
+      .impact-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 1rem;
+        margin: 1.5rem 0;
+      }
+
+      .impact-card {
+        text-align: center;
+        padding: 1.25rem;
+        background: white;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+      }
+
+      .impact-before {
+        font-size: 0.8rem;
+        color: #dc2626;
+        text-decoration: line-through;
+        margin-bottom: 0.3rem;
+      }
+
+      .impact-after {
+        font-size: 1.2rem;
+        font-weight: 600;
+        color: #059669;
+      }
+
+      .impact-label {
+        font-size: 0.75rem;
+        color: var(--text-muted);
+        margin-top: 0.3rem;
+      }
+
+      /* Section intro */
+      .section-intro {
+        font-size: 1.05rem;
+        color: var(--text-secondary);
+        font-style: italic;
+        margin-bottom: 1.5rem;
+        padding-bottom: 1rem;
+        border-bottom: 1px dashed var(--border);
+      }
+
+      /* Footer */
+      footer {
+        margin-top: 3rem;
+        padding-top: 2rem;
+        border-top: 1px solid var(--border);
+        font-size: 0.9rem;
+        color: var(--text-muted);
+      }
+
+      /* Responsive */
+      @media (max-width: 1200px) {
+        .toc {
+          display: none;
+        }
+
+        .main-content {
+          margin-left: 0;
+          margin-right: 0;
+          padding: 3rem 4rem 4rem 4rem;
+        }
+      }
+
+      @media (max-width: 768px) {
+        h1 {
+          font-size: 1.8rem;
+        }
+
+        .main-content {
+          padding: 2rem 1rem 3rem 1rem;
+        }
+
+        .stats-banner {
+          padding: 1rem;
+        }
+
+        .stat-value {
+          font-size: 1.4rem;
+        }
+
+        .impact-grid {
+          grid-template-columns: 1fr;
+        }
+
+        .pipeline {
+          flex-direction: column;
+        }
+
+        .pipeline-arrow {
+          transform: rotate(90deg);
+        }
+
+        .demo-embed iframe {
+          min-height: 600px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <!-- Floating Table of Contents -->
+    <nav class="toc">
+      <h4>Contents</h4>
+      <ol>
+        <li>
+          <a href="#overview"><span class="section-num">1</span>Overview</a>
+        </li>
+        <li>
+          <a href="#concepts"
+            ><span class="section-num">2</span>Core Concepts</a
+          >
+        </li>
+        <li>
+          <a href="#journey"><span class="section-num">3</span>The Journey</a>
+        </li>
+        <li>
+          <a href="#solution"><span class="section-num">4</span>The Solution</a>
+        </li>
+        <li>
+          <a href="#products"
+            ><span class="section-num">5</span>Products Delivered</a
+          >
+        </li>
+        <li>
+          <a href="#results"><span class="section-num">6</span>Results</a>
+        </li>
+        <li>
+          <a href="#future"><span class="section-num">7</span>What's Next</a>
+        </li>
+      </ol>
+    </nav>
+
+    <div class="main-content">
+      <!-- Header -->
+      <header id="overview" class="content-block">
+        <h1>Claims Intelligence Suite</h1>
+        <p class="subtitle">
+          Machine learning for automated rule discovery in medical claims
+        </p>
+        <p class="meta">
+          Samvaran Sharma | 2025 | 6-Week Project |
+          <a href="https://www.linkedin.com/in/samvaran/" target="_blank"
+            >LinkedIn</a
+          >
+        </p>
+      </header>
+
+      <div class="stats-banner">
+        <div class="stat">
+          <span class="stat-value">5</span>
+          <span class="stat-label">Products Built</span>
+        </div>
+        <div class="stat">
+          <span class="stat-value">6</span>
+          <span class="stat-label">Weeks</span>
+        </div>
+        <div class="stat">
+          <span class="stat-value">420k</span>
+          <span class="stat-label">Claim Pairs</span>
+        </div>
+        <div class="stat">
+          <span class="stat-value">~200ms</span>
+          <span class="stat-label">Inference</span>
+        </div>
+      </div>
+
+      <div class="content-block">
+        <div class="impact-callout">
+          <strong>Business Impact:</strong>
+          Trend detection from days to hours. Ad-hoc analysis from hours to
+          seconds. Rule discovery from manual intuition to ML-driven
+          suggestions. Self-service analytics for ops teams without SQL
+          knowledge.
+        </div>
+
+        <p>
+          Medical claims processing relies on hundreds of complex rules that
+          determine approvals and denials. When claims are denied and later
+          approved after correction, those correction patterns encode valuable
+          business logic—but extracting actionable rules from this data was
+          previously impossible at scale.
+        </p>
+        <p>
+          The challenge: <strong>10 million claims</strong>, each with
+          <strong>900 fields</strong> in deeply nested JSON. The goal:
+          automatically discover which input conditions predict which field
+          corrections.
+        </p>
+      </div>
+
+      <!-- Section 2: Core Concepts -->
+      <div class="content-block">
+        <h2 id="concepts">Core Concepts</h2>
+        <p class="section-intro">
+          Before diving into the solution, let's understand the fundamental
+          technique that powers the Rule Miner: Association Rule Mining.
+        </p>
+
+        <h3>What is Association Rule Mining?</h3>
+        <p>
+          Association Rule Mining (ARM) is an unsupervised machine learning
+          technique for discovering interesting relationships in large datasets.
+          Originally developed for market basket analysis ("customers who buy X
+          also buy Y"), it's applicable to any domain where you want to find
+          predictive patterns.
+        </p>
+        <p>
+          ARM produces rules of the form <code>A → B</code> with three key
+          metrics:
+        </p>
+        <ul>
+          <li>
+            <strong>Support:</strong> How often does this pattern appear?
+            (frequency)
+          </li>
+          <li>
+            <strong>Confidence:</strong> When A occurs, how often does B occur?
+            (reliability)
+          </li>
+          <li>
+            <strong>Lift:</strong> How much more likely is B given A, compared
+            to baseline? (predictive power)
+          </li>
+        </ul>
+
+        <p>
+          <strong>Try it:</strong> The demo below shows the classic Apriori
+          algorithm in action on grocery store transactions. Adjust the minimum
+          support threshold and watch how the algorithm prunes infrequent
+          itemsets to discover rules like "customers who buy bread and butter
+          also buy milk." This is the foundation of what we'll scale to medical
+          claims.
+        </p>
+      </div>
+
+      <div class="demo-embed">
+        <iframe src="association-rules-preact.html" loading="lazy"></iframe>
+        <div class="demo-caption">
+          <span
+            >Interactive: Classic Apriori algorithm on transaction data</span
+          >
+          <a href="association-rules-preact.html" target="_blank"
+            >Open fullscreen →</a
+          >
+        </div>
+      </div>
+
+      <div class="content-block">
+        <h3>The Apriori Problem at Scale</h3>
+        <p>
+          The classic Apriori algorithm generates candidate itemsets
+          iteratively, pruning those below a minimum support threshold. But this
+          approach has a fundamental scalability problem: with 900 fields, each
+          with dozens of possible values, the candidate space explodes
+          combinatorially.
+        </p>
+        <p>
+          For our claims data, naive Apriori would need to evaluate billions of
+          potential itemsets—computationally intractable for interactive use.
+        </p>
+      </div>
+
+      <!-- Section 3: The Journey -->
+      <div class="content-block">
+        <h2 id="journey">The Journey</h2>
+        <p class="section-intro">
+          The path from intractable problem to 200ms queries wasn't obvious.
+          Here's how the solution evolved.
+        </p>
+
+        <h3>Initial Exploration: Decision Trees + SHAP</h3>
+        <p>
+          My first approach was to use supervised learning. For each output
+          field that commonly changes during corrections, train a decision tree
+          classifier to predict whether it will change based on input fields.
+          Then use SHAP (SHapley Additive exPlanations) to identify which input
+          features matter most.
+        </p>
+
+        <p>
+          <strong>Try it:</strong> This demo visualizes how a decision tree
+          learns to classify data by recursively splitting on features. Watch
+          the tree grow as it finds the best splits, and see how it makes
+          predictions by traversing from root to leaf. The key insight: each
+          path through the tree is essentially a rule.
+        </p>
+      </div>
+
+      <div class="demo-embed">
+        <iframe src="decision-tree-preact.html" loading="lazy"></iframe>
+        <div class="demo-caption">
+          <span
+            >Interactive: Decision tree training and inference
+            visualization</span
+          >
+          <a href="decision-tree-preact.html" target="_blank"
+            >Open fullscreen →</a
+          >
+        </div>
+      </div>
+
+      <div class="content-block">
+        <p>
+          SHAP values provide a principled way to understand feature
+          importance—not just globally, but for each individual prediction. This
+          seemed promising for constraining the ARM search space.
+        </p>
+
+        <p>
+          <strong>Try it:</strong> The demo below shows how SHAP values
+          decompose each prediction into feature contributions. Click on
+          different samples to see which features push the prediction up or
+          down. This interpretability is valuable, but the computational cost of
+          SHAP at scale led me to explore simpler approaches.
+        </p>
+      </div>
+
+      <div class="demo-embed">
+        <iframe src="shap-rule-extractor-preact.html" loading="lazy"></iframe>
+        <div class="demo-caption">
+          <span
+            >Interactive: SHAP-based rule extraction from decision trees</span
+          >
+          <a href="shap-rule-extractor-preact.html" target="_blank"
+            >Open fullscreen →</a
+          >
+        </div>
+      </div>
+
+      <div class="content-block">
+        <h3>The Insight: Feature Engineering Over Model Complexity</h3>
+        <p>
+          The decision tree exploration revealed something critical: the
+          complexity wasn't inherent to the problem—it was an artifact of the
+          raw data representation. Rather than reaching for more sophisticated
+          models, I invested in aggressive feature engineering: identifying
+          which of the 900 fields actually carried signal, flattening nested
+          structures, and reducing the problem to its essential dimensions.
+        </p>
+
+        <p>
+          <strong>Try it:</strong> This visualization shows the journey from raw
+          complexity to tractable problem. Step through each stage to see how
+          10M claims with 900 fields became 420k focused claim pairs with 180
+          relevant features—a 98% reduction in problem size that made direct ARM
+          feasible.
+        </p>
+      </div>
+
+      <div class="demo-embed">
+        <iframe src="complexity-journey.html" loading="lazy"></iframe>
+        <div class="demo-caption">
+          <span>Interactive: The complexity reduction journey</span>
+          <a href="complexity-journey.html" target="_blank"
+            >Open fullscreen →</a
+          >
+        </div>
+      </div>
+
+      <!-- Section 4: The Solution -->
+      <div class="content-block">
+        <h2 id="solution">The Solution</h2>
+        <p class="section-intro">
+          The key insight: with the right data representation, ARM becomes a
+          simple SQL aggregation query.
+        </p>
+
+        <h3>The ML Pipeline</h3>
+        <div class="pipeline">
+          <div class="pipeline-step">
+            <span class="icon">📄</span>
+            <span class="label">10M Claims</span>
+            <span class="sublabel">900 fields</span>
+          </div>
+          <span class="pipeline-arrow">→</span>
+          <div class="pipeline-step">
+            <span class="icon">🎯</span>
+            <span class="label">420k Pairs</span>
+            <span class="sublabel">Denied→Approved</span>
+          </div>
+          <span class="pipeline-arrow">→</span>
+          <div class="pipeline-step">
+            <span class="icon">🔧</span>
+            <span class="label">Feature Eng.</span>
+            <span class="sublabel">100 in / 80 out</span>
+          </div>
+          <span class="pipeline-arrow">→</span>
+          <div class="pipeline-step">
+            <span class="icon">📊</span>
+            <span class="label">Flatten</span>
+            <span class="sublabel">Wide table</span>
+          </div>
+          <span class="pipeline-arrow">→</span>
+          <div class="pipeline-step">
+            <span class="icon">🦆</span>
+            <span class="label">DuckDB</span>
+            <span class="sublabel">Columnar</span>
+          </div>
+          <span class="pipeline-arrow">→</span>
+          <div class="pipeline-step">
+            <span class="icon">⛏️</span>
+            <span class="label">ARM</span>
+            <span class="sublabel">~200ms</span>
+          </div>
+        </div>
+
+        <h3>Key Technical Decisions</h3>
+        <ul>
+          <li>
+            <strong>Focused on signal:</strong> Only denied→approved pairs
+            contain learning signal (96% data reduction from 10M to 420k)
+          </li>
+          <li>
+            <strong>Field population analysis:</strong> Studied which fields are
+            actually populated; top 100 inputs + 80 outputs cover 95% of useful
+            data (reducing feature space from 900 to 180)
+          </li>
+          <li>
+            <strong>Wide table transformation:</strong> Flattened nested JSON +
+            unnested service line arrays into a columnar format optimized for
+            aggregation queries
+          </li>
+          <li>
+            <strong>Vectorized ARM:</strong> Columnar storage (Parquet + DuckDB)
+            enables ARM via <code>GROUP BY</code> aggregation—no candidate
+            itemset generation needed
+          </li>
+          <li>
+            <strong>Statistical validation:</strong> Lift thresholds for
+            practical relevance
+          </li>
+        </ul>
+
+        <h3>ARM as SQL</h3>
+        <pre><code>-- Association rules via aggregation (~200ms on 1.26M rows)
+WITH baseline AS (
+  SELECT AVG(modifier_1_changed::INT) as baseline
+  FROM claims_flat
+)
+SELECT
+  place_of_service as antecedent,
+  'modifier_1_changed' as consequent,
+  COUNT(*) as support_count,
+  AVG(modifier_1_changed::INT) as confidence,
+  AVG(modifier_1_changed::INT) / b.baseline as lift
+FROM claims_flat, baseline b
+GROUP BY place_of_service
+HAVING lift > 1.2 AND confidence > 0.15
+ORDER BY lift DESC;</code></pre>
+
+        <p>
+          <strong>Try it:</strong> The demo below simulates the production Rule
+          Miner interface. Select an input condition (antecedent) and output
+          field (consequent) to discover rules. Notice the ~200ms query
+          times—this is the power of vectorized ARM. Rules with high lift
+          indicate strong predictive relationships that analysts can use to
+          create new business rules.
+        </p>
+      </div>
+
+      <div class="demo-embed">
+        <iframe src="sql-arm-claims.html" loading="lazy"></iframe>
+        <div class="demo-caption">
+          <span>Interactive: Vectorized ARM on claims data</span>
+          <a href="sql-arm-claims.html" target="_blank">Open fullscreen →</a>
+        </div>
+      </div>
+
+      <!-- Section 5: Products Delivered -->
+      <div class="content-block">
+        <h2 id="products">Products Delivered</h2>
+        <p class="section-intro">
+          The Rule Miner was the primary deliverable, but I built a complete
+          suite of tools to maximize business impact.
+        </p>
+
+        <p>
+          <strong>Try it:</strong> Click through each product below to see the
+          problem it solved, the technical approach, and the business impact.
+          Each tool addresses a different pain point in the claims analysis
+          workflow—from trend detection to self-service analytics.
+        </p>
+      </div>
+
+      <div class="demo-embed">
+        <iframe src="business-impact.html" loading="lazy"></iframe>
+        <div class="demo-caption">
+          <span>Interactive: Product suite overview</span>
+          <a href="business-impact.html" target="_blank">Open fullscreen →</a>
+        </div>
+      </div>
+
+      <div class="content-block">
+        <div class="products-grid">
+          <div class="product-card primary">
+            <span class="badge">Primary Deliverable</span>
+            <div class="product-icon">⛏️</div>
+            <h3 class="product-name">Rule Miner</h3>
+            <p class="product-tagline">
+              Automated rule discovery from historical corrections
+            </p>
+            <div class="product-impact">
+              Impact: Manual intuition → Data-driven rule suggestions
+            </div>
+          </div>
+
+          <div class="product-card">
+            <div class="product-icon">📊</div>
+            <h3 class="product-name">Delta Trends</h3>
+            <p class="product-tagline">
+              Anomaly detection for correction patterns
+            </p>
+            <div class="product-impact">
+              Impact: Detect policy changes in hours, not days
+            </div>
+          </div>
+
+          <div class="product-card">
+            <div class="product-icon">🤖</div>
+            <h3 class="product-name">AI Query Tool</h3>
+            <p class="product-tagline">
+              Natural language interface to claims data
+            </p>
+            <div class="product-impact">
+              Impact: Self-service analytics for non-SQL users
+            </div>
+          </div>
+
+          <div class="product-card">
+            <div class="product-icon">📖</div>
+            <h3 class="product-name">Rule Lookup</h3>
+            <p class="product-tagline">
+              AI-generated documentation for existing rules
+            </p>
+            <div class="product-impact">
+              Impact: Zero engineering interruptions for rule questions
+            </div>
+          </div>
+
+          <div class="product-card">
+            <div class="product-icon">🔍</div>
+            <h3 class="product-name">Claim Diff Viewer</h3>
+            <p class="product-tagline">Git-style comparison for corrections</p>
+            <div class="product-impact">
+              Impact: Minutes → Seconds for case investigation
+            </div>
+          </div>
+        </div>
+
+        <div class="technique-grid">
+          <div class="technique">
+            <div class="technique-name">Association Rule Mining</div>
+            <div class="technique-desc">
+              Unsupervised pattern discovery with support, confidence, and lift
+            </div>
+          </div>
+          <div class="technique">
+            <div class="technique-name">Feature Engineering</div>
+            <div class="technique-desc">
+              900-field nested JSON → ML-ready columnar representations
+            </div>
+          </div>
+          <div class="technique">
+            <div class="technique-name">LLM Integration</div>
+            <div class="technique-desc">
+              NL→SQL (Gemini) and code documentation (Claude)
+            </div>
+          </div>
+          <div class="technique">
+            <div class="technique-name">Anomaly Detection</div>
+            <div class="technique-desc">
+              Time-series trend analysis on correction patterns
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Section 6: Results -->
+      <div class="content-block">
+        <h2 id="results">Results</h2>
+        <p class="section-intro">
+          Quantified impact after 6 weeks of development.
+        </p>
+
+        <!-- <div class="impact-grid">
+          <div class="impact-card">
+            <div class="impact-before">Days to detect trends</div>
+            <div class="impact-after">Hours</div>
+            <div class="impact-label">Anomaly Detection</div>
+          </div>
+          <div class="impact-card">
+            <div class="impact-before">Manual rule creation</div>
+            <div class="impact-after">ML-suggested</div>
+            <div class="impact-label">Rule Discovery</div>
+          </div>
+          <div class="impact-card">
+            <div class="impact-before">Eng. required for queries</div>
+            <div class="impact-after">Self-service</div>
+            <div class="impact-label">Data Access</div>
+          </div>
+        </div> -->
+
+        <h3>Business Impact Estimate</h3>
+        <p>
+          While full ROI tracking would require production deployment and
+          longitudinal measurement, rough estimates based on trial data:
+        </p>
+        <ul>
+          <li>
+            <strong>Rule discovery efficiency:</strong> If even 10% of
+            ML-suggested rules convert to production rules, that's weeks of
+            analyst time saved per quarter on manual pattern hunting.
+          </li>
+          <li>
+            <strong>Early trend detection:</strong> Catching a payer policy
+            change 1 week earlier across 420k claims could prevent thousands of
+            preventable denials during that window.
+          </li>
+          <li>
+            <strong>Self-service analytics:</strong> Each ad-hoc query that
+            doesn't require engineering is ~30 min of eng time saved + days of
+            analyst wait time eliminated.
+          </li>
+        </ul>
+        <p>
+          <em
+            >Next step for production: instrument actual usage and track rule
+            adoption rates, denial rate changes, and time-to-insight
+            metrics.</em
+          >
+        </p>
+
+        <h3>Technical Stack</h3>
+        <ul>
+          <li>
+            <strong>ML/Analysis:</strong> Association Rule Mining, Trend/Anomaly
+            Detection
+          </li>
+          <li>
+            <strong>LLM Integration:</strong> Claude (rule documentation),
+            Gemini (NL→SQL)
+          </li>
+          <li>
+            <strong>Data Infrastructure:</strong> DuckDB, Polars, Parquet
+            (columnar architecture for vectorized operations)
+          </li>
+          <li><strong>Backend:</strong> FastAPI (Python)</li>
+          <li>
+            <strong>Frontend:</strong> Alpine.js, PenguinUI with custom theming
+          </li>
+          <li>
+            <strong>These Interactive Demos:</strong> Preact + Tailwind
+            (zero-build)
+          </li>
+        </ul>
+      </div>
+
+      <!-- Section 7: What's Next -->
+      <div class="content-block">
+        <h2 id="future">What's Next</h2>
+
+        <h3>Immediate: Statistical Rigor</h3>
+        <p>
+          The current lift-based filtering works, but chi-squared tests would
+          provide proper statistical significance. This matters when rules will
+          drive automated decisions—we need confidence intervals, not just point
+          estimates.
+        </p>
+
+        <h3>Near-term: Predictive Models</h3>
+        <p>
+          ARM discovers patterns; supervised models predict outcomes. The
+          natural evolution:
+        </p>
+        <ul>
+          <li>
+            <strong>Approval probability model:</strong> XGBoost on the
+            flattened claim data to predict P(approval). SHAP explanations would
+            show exactly what needs to change—and we could simulate
+            modifications to show "if you change X, approval odds increase by
+            Y%."
+          </li>
+          <li>
+            <strong>Expected return model:</strong> We have approval/denial, but
+            not dollar amounts yet. A model predicting expected recovery per
+            claim would enable prioritization and even liquidity offerings to
+            sites.
+          </li>
+          <li>
+            <strong>Two-stage architecture:</strong> As data scales 10x, a
+            lightweight first-stage model could filter to high-potential claims
+            before expensive feature computation.
+          </li>
+        </ul>
+
+        <h3>Medium-term: Expanded Scope</h3>
+        <ul>
+          <li>
+            <strong>Success patterns from approvals:</strong> Current ARM uses
+            denied→approved pairs. Mining approval-only claims would discover
+            what works from scratch—complementary signal.
+          </li>
+          <li>
+            <strong>Full denial chains:</strong> Currently using first
+            denial→approval. Including all N denials before acceptance captures
+            the full correction journey.
+          </li>
+          <li>
+            <strong>Domain-specific models:</strong> Coding errors vs. diagnosis
+            codes vs. modifier issues may need specialized approaches. Smaller,
+            focused XGBoost models could outperform one-size-fits-all.
+          </li>
+        </ul>
+
+        <h3>Longer-term: Intelligence Layer</h3>
+        <ul>
+          <li>
+            <strong>Rule drift detection:</strong> Payer policies change.
+            Tracking rule confidence over time catches when patterns shift
+            before they cause problems.
+          </li>
+          <li>
+            <strong>Payer/site analytics:</strong> Rejection rates by payer,
+            site, and code type. Which combinations are problematic? Where
+            should ops focus?
+          </li>
+          <li>
+            <strong>Semantic validation:</strong> Fine-tuned LLM to review
+            coding decisions—catching errors that pattern matching misses
+            because it understands medical context.
+          </li>
+          <li>
+            <strong>Inference at submission:</strong> Real-time rule engine
+            showing which rules triggered, confidence scores, and similar
+            historical claims when there's no exact match.
+          </li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- TOC scroll highlighting -->
+    <script>
+      const sections = document.querySelectorAll("h2[id], header[id]");
+      const tocLinks = document.querySelectorAll(".toc a");
+
+      function updateToc() {
+        let current = "";
+        sections.forEach((section) => {
+          const rect = section.getBoundingClientRect();
+          if (rect.top <= 100) {
+            current = section.id;
+          }
+        });
+
+        tocLinks.forEach((link) => {
+          link.classList.remove("active");
+          if (link.getAttribute("href") === "#" + current) {
+            link.classList.add("active");
+          }
+        });
+      }
+
+      window.addEventListener("scroll", updateToc);
+      updateToc();
+
+      // Auto-resize iframes to fit their content
+      function resizeIframe(iframe) {
+        try {
+          if (iframe.contentDocument && iframe.contentDocument.body) {
+            // Get the full scroll height of the document
+            const doc = iframe.contentDocument;
+            const height = Math.max(
+              doc.body.scrollHeight,
+              doc.body.offsetHeight,
+              doc.documentElement.scrollHeight,
+              doc.documentElement.offsetHeight
+            );
+            if (height > 100) {
+              iframe.style.height = height + "px";
+            }
+          }
+        } catch (e) {
+          // Cross-origin, can't auto-size
+        }
+      }
+
+      function resizeAllIframes() {
+        document.querySelectorAll(".demo-embed iframe").forEach(resizeIframe);
+      }
+
+      // Resize on load and periodically after (for async-rendered content)
+      document.querySelectorAll(".demo-embed iframe").forEach((iframe) => {
+        iframe.addEventListener("load", () => {
+          // Resize immediately
+          resizeIframe(iframe);
+          // And again after short delays for async content
+          setTimeout(() => resizeIframe(iframe), 100);
+          setTimeout(() => resizeIframe(iframe), 500);
+          setTimeout(() => resizeIframe(iframe), 1000);
+          setTimeout(() => resizeIframe(iframe), 2000);
+        });
+      });
+
+      // Also resize on window resize
+      window.addEventListener("resize", resizeAllIframes);
+
+      // Listen for height messages from iframes
+      window.addEventListener("message", function (e) {
+        if (e.data && e.data.type === "iframeResize" && e.data.height) {
+          document.querySelectorAll(".demo-embed iframe").forEach((iframe) => {
+            if (iframe.contentWindow === e.source) {
+              iframe.style.height = e.data.height + "px";
+            }
+          });
+        }
+      });
+    </script>
+  </body>
+</html>
